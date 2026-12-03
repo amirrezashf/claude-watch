@@ -15,6 +15,10 @@ HOME_TIMEZONE='Asia/Tehran'
 VPN_DISCONNECT_CONFIRMATIONS=3
 VPN_POST_CHANGE_GRACE_SECONDS=10
 
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=lib/claude-watch-core.sh
+. "$SCRIPT_DIR/lib/claude-watch-core.sh"
+
 cleanup() {
     printf '\033[?25h\033[?1049l%bMonitor stopped.%b\n' "$CYAN" "$RESET"
     stty echo 2>/dev/null || true
@@ -26,28 +30,19 @@ trap cleanup INT TERM HUP
 claude_pids() {
     # Match process names only, including Claude helpers, without scanning
     # unrelated command-line arguments that happen to contain "claude".
-    pgrep -i '^Claude($|[ -])' 2>/dev/null || true
+    pgrep -i '^Claude($|[ -])' 2>/dev/null | claude_watch_normalize_pids || true
 }
 
 vpn_status() {
     local connected_service nwi_interfaces routed_tunnels
 
-    connected_service=$(scutil --nc list 2>/dev/null |
-        sed -nE '/\(Connected\)/s/.*"([^"]+)".*/\1/p' |
-        paste -sd ',' - | sed 's/,/, /g')
+    connected_service=$(scutil --nc list 2>/dev/null | claude_watch_parse_connected_services)
     if [[ -n "$connected_service" ]]; then
         printf 'Connected: %s' "$connected_service"
         return 0
     fi
 
-    nwi_interfaces=$(scutil --nwi 2>/dev/null | awk '
-        /Network interfaces:/ {
-            for (i = 3; i <= NF; i++) {
-                gsub(/,/, "", $i)
-                if ($i ~ /^utun[0-9]+$/) print $i
-            }
-        }
-    ' | sort -u | paste -sd ',' - | sed 's/,/, /g')
+    nwi_interfaces=$(scutil --nwi 2>/dev/null | claude_watch_parse_nwi_tunnels)
 
     if [[ -n "$nwi_interfaces" ]]; then
         printf 'Connected (active tunnel: %s)' "$nwi_interfaces"
@@ -56,19 +51,7 @@ vpn_status() {
 
     # OpenVPN clients such as VyprVPN may keep the normal default route while
     # sending traffic through two half-default routes (0/1 and 128/1).
-    routed_tunnels=$(netstat -rn -f inet 2>/dev/null | awk '
-        /^Destination/ {
-            for (i = 1; i <= NF; i++)
-                if ($i == "Netif") interface_column = i
-            next
-        }
-        interface_column &&
-        ($1 == "default" || $1 == "0/1" || $1 == "0.0.0.0/1" ||
-         $1 == "128/1" || $1 == "128.0/1" || $1 == "128.0.0.0/1") &&
-        $interface_column ~ /^(utun|tun|tap|ppp|ipsec)[0-9]*$/ {
-            print $interface_column
-        }
-    ' | sort -u | paste -sd ',' - | sed 's/,/, /g')
+    routed_tunnels=$(netstat -rn -f inet 2>/dev/null | claude_watch_parse_routed_tunnels)
 
     if [[ -n "$routed_tunnels" ]]; then
         printf 'Connected (routed tunnel: %s)' "$routed_tunnels"
@@ -93,29 +76,12 @@ target_timezone_for_state() {
     local hold_iran="$2"
     local claude_running="$3"
 
-    case "$stable_vpn_state" in
-        disconnected)
-            printf '%s' "$HOME_TIMEZONE"
-            ;;
-        connected)
-            if [[ "$hold_iran" == true && "$claude_running" == false ]]; then
-                printf '%s' "$HOME_TIMEZONE"
-            else
-                printf '%s' "$REQUIRED_TIMEZONE"
-            fi
-            ;;
-        *)
-            return 1
-            ;;
-    esac
+    claude_watch_target_timezone_for_state "$REQUIRED_TIMEZONE" "$HOME_TIMEZONE" \
+        "$stable_vpn_state" "$hold_iran" "$claude_running"
 }
 
 timezone_action_for_authorization() {
-    case "$1" in
-        true) printf 'change' ;;
-        false) printf 'prompt' ;;
-        *) return 1 ;;
-    esac
+    claude_watch_timezone_action_for_authorization "$1"
 }
 
 update_vpn_state() {
@@ -210,15 +176,11 @@ kill_claude() {
     pids=$(claude_pids)
     [[ -z "$pids" ]] && return
 
-    while IFS= read -r pid; do
-        kill -TERM "$pid" 2>/dev/null || true
-    done <<< "$pids"
+    claude_watch_signal_pids TERM "$pids"
 
     sleep 1
 
-    claude_pids | while IFS= read -r pid; do
-        kill -KILL "$pid" 2>/dev/null || true
-    done
+    claude_watch_signal_pids KILL "$(claude_pids)"
 }
 
 invoke_self_test() {
@@ -232,13 +194,6 @@ invoke_self_test() {
     [[ "$(timezone_action_for_authorization false)" == 'prompt' ]] || return 1
     [[ "$(timezone_action_for_authorization true)" == 'change' ]] || return 1
     timezone_action_for_authorization unknown >/dev/null 2>&1 && return 1
-    [[ -n "$(get_timezone)" ]] || return 1
-    [[ -e "/usr/share/zoneinfo/$REQUIRED_TIMEZONE" ]] || return 1
-    [[ -e "/usr/share/zoneinfo/$HOME_TIMEZONE" ]] || return 1
-    command -v pgrep >/dev/null 2>&1 || return 1
-    command -v scutil >/dev/null 2>&1 || return 1
-    command -v systemsetup >/dev/null 2>&1 || return 1
-
     vpn_state='unknown'
     vpn_misses=0
     vpn_grace_until=0

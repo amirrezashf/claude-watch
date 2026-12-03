@@ -14,32 +14,58 @@ $VpnAdapterPattern = '(?i)(vpn|wireguard|wintun|openvpn|tailscale|nordlynx|proto
 function Test-ClaudeProcess {
     param(
         [Parameter(Mandatory = $true)]
-        $Process
+        $Process,
+
+        [int]$CurrentProcessId = $PID
     )
 
-    if ([int]$Process.ProcessId -eq $PID) {
+    if ([int]$Process.ProcessId -eq $CurrentProcessId) {
         return $false
     }
 
-    $processName = [IO.Path]::GetFileNameWithoutExtension([string]$Process.Name)
+    return (Test-ClaudeProcessName -Name ([string]$Process.Name))
+}
+
+function Test-ClaudeProcessName {
+    param([AllowEmptyString()][string]$Name)
+
+    $processName = [IO.Path]::GetFileNameWithoutExtension($Name)
     return ($processName -match '(?i)^claude($|[ -])')
 }
 
+function Select-ClaudeProcesses {
+    param(
+        [object[]]$Processes,
+        [int]$CurrentProcessId = $PID
+    )
+
+    return @($Processes | Where-Object { Test-ClaudeProcess -Process $_ -CurrentProcessId $CurrentProcessId })
+}
+
 function Get-ClaudeProcesses {
+    param(
+        [scriptblock]$CimProvider = { Get-CimInstance -ClassName Win32_Process -ErrorAction Stop },
+        [scriptblock]$ProcessProvider = { Get-Process -ErrorAction Stop },
+        [int]$CurrentProcessId = $PID
+    )
+
     try {
-        return @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop |
-            Where-Object { Test-ClaudeProcess $_ })
+        return @(Select-ClaudeProcesses -Processes @(& $CimProvider) -CurrentProcessId $CurrentProcessId)
     }
     catch {
-        return @(Get-Process -ErrorAction SilentlyContinue |
-            Where-Object { $_.Id -ne $PID -and $_.ProcessName -match '(?i)^claude($|[ -])' } |
-            ForEach-Object {
+        try {
+            $fallbackProcesses = @(& $ProcessProvider | ForEach-Object {
                 [pscustomobject]@{
                     ProcessId  = $_.Id
                     Name       = $_.ProcessName
                     CommandLine = $null
                 }
             })
+            return @(Select-ClaudeProcesses -Processes $fallbackProcesses -CurrentProcessId $CurrentProcessId)
+        }
+        catch {
+            return @()
+        }
     }
 }
 
@@ -167,18 +193,29 @@ function Test-VpnAdapter {
 }
 
 function Get-VpnStatus {
+    param(
+        [scriptblock]$CommandAvailable = { param([string]$Name) [bool](Get-Command -Name $Name -ErrorAction SilentlyContinue) },
+        [scriptblock]$VpnConnectionProvider = {
+            param([bool]$AllUser)
+            if ($AllUser) { Get-VpnConnection -AllUserConnection -ErrorAction Stop }
+            else { Get-VpnConnection -ErrorAction Stop }
+        },
+        [scriptblock]$NetAdapterProvider = { Get-NetAdapter -ErrorAction Stop },
+        [scriptblock]$CimAdapterProvider = { Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction Stop }
+    )
+
     $vpnNames = @()
 
-    if (Get-Command -Name Get-VpnConnection -ErrorAction SilentlyContinue) {
+    if (& $CommandAvailable 'Get-VpnConnection') {
         try {
-            $vpnNames += @(Get-VpnConnection -ErrorAction Stop |
+            $vpnNames += @(& $VpnConnectionProvider $false |
                 Where-Object { $_.ConnectionStatus -eq 'Connected' } |
                 ForEach-Object { $_.Name })
         }
         catch {}
 
         try {
-            $vpnNames += @(Get-VpnConnection -AllUserConnection -ErrorAction Stop |
+            $vpnNames += @(& $VpnConnectionProvider $true |
                 Where-Object { $_.ConnectionStatus -eq 'Connected' } |
                 ForEach-Object { $_.Name })
         }
@@ -190,9 +227,9 @@ function Get-VpnStatus {
         return 'Connected: {0}' -f ($vpnNames -join ', ')
     }
 
-    if (Get-Command -Name Get-NetAdapter -ErrorAction SilentlyContinue) {
+    if (& $CommandAvailable 'Get-NetAdapter') {
         try {
-            $adapters = @(Get-NetAdapter -ErrorAction Stop |
+            $adapters = @(& $NetAdapterProvider |
                 Where-Object { $_.Status -eq 'Up' -and (Test-VpnAdapter $_) })
             if ($adapters.Count -gt 0) {
                 return 'Connected (active adapter: {0})' -f (($adapters.Name | Sort-Object -Unique) -join ', ')
@@ -202,7 +239,7 @@ function Get-VpnStatus {
     }
 
     try {
-        $adapters = @(Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction Stop |
+        $adapters = @(& $CimAdapterProvider |
             Where-Object { $_.NetConnectionStatus -eq 2 -and (Test-VpnAdapter $_) })
         if ($adapters.Count -gt 0) {
             return 'Connected (active adapter: {0})' -f (($adapters.Name | Sort-Object -Unique) -join ', ')
@@ -214,14 +251,20 @@ function Get-VpnStatus {
 }
 
 function Stop-ClaudeProcesses {
+    param(
+        [scriptblock]$ProcessProvider = { Get-ClaudeProcesses },
+        [scriptblock]$StopProvider = { param([int]$ProcessId) Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue },
+        [scriptblock]$SleepProvider = { Start-Sleep -Milliseconds 300 }
+    )
+
     foreach ($attempt in 1..2) {
-        $processes = @(Get-ClaudeProcesses)
+        $processes = @(& $ProcessProvider)
         foreach ($process in $processes) {
-            Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+            & $StopProvider $process.ProcessId
         }
 
         if ($attempt -eq 1 -and $processes.Count -gt 0) {
-            Start-Sleep -Milliseconds 300
+            & $SleepProvider
         }
     }
 }
@@ -384,11 +427,6 @@ function Invoke-SelfTest {
     if ((Get-TargetTimeZone $null $true $true) -ne $HomeTimeZone) { throw 'Disconnected Claude target failed.' }
     if ((Get-TimeZoneMismatchAction $false) -ne 'Prompt') { throw 'Initial time-zone prompt action failed.' }
     if ((Get-TimeZoneMismatchAction $true) -ne 'Change') { throw 'Authorized automatic time-zone action failed.' }
-    if (-not (Get-TimeZone -ListAvailable | Where-Object { $_.Id -eq $RequiredTimeZone })) { throw 'New York time-zone ID is unavailable.' }
-    if (-not (Get-TimeZone -ListAvailable | Where-Object { $_.Id -eq $HomeTimeZone })) { throw 'Tehran time-zone ID is unavailable.' }
-
-    $null = @(Get-ClaudeProcesses)
-    $null = Get-VpnStatus
     Write-Host 'Claude Watch Windows self-test passed.' -ForegroundColor Green
 }
 
@@ -396,6 +434,9 @@ if ($SelfTest) {
     Invoke-SelfTest
     exit 0
 }
+
+function Start-ClaudeWatch {
+param([switch]$NoTimeZone)
 
 $originalCursorVisible = [Console]::CursorVisible
 $exitRequested = $false
@@ -535,4 +576,9 @@ try {
 finally {
     [Console]::CursorVisible = $originalCursorVisible
     Write-Host 'Monitor stopped.' -ForegroundColor Cyan
+}
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    Start-ClaudeWatch -NoTimeZone:$NoTimeZone
 }

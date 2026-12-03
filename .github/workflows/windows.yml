@@ -11,22 +11,30 @@ permissions:
 
 jobs:
   macos-bash:
-    runs-on: macos-latest
+    runs-on: macos-13
+    timeout-minutes: 5
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Validate and self-test macOS Bash script
+      - name: Validate Bash 3.2-compatible syntax and fixture tests
         run: |
+          /bin/bash --version
+          bash -n ./lib/claude-watch-core.sh
           bash -n ./claude-watch.sh
+          bash ./tests/bash/test-core.sh
           bash ./claude-watch.sh --self-test
 
   windows-powershell:
     runs-on: windows-latest
+    timeout-minutes: 5
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Run Windows PowerShell 5.1 self-test
+      - name: Run Windows PowerShell 5.1 fixture tests and self-test
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest
+        run: |
+          $PSVersionTable.PSVersion
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest
