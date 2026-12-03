@@ -14,7 +14,7 @@ All tests must be deterministic and non-destructive. They must not start the int
 | macOS | `bash ./claude-watch.sh --self-test` | Existing deterministic state logic | PASS locally |
 | Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1` | Fixture process/VPN states, provider failures, mocked termination | NOT RUN — explicitly outside the current project scope |
 | Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest` | Existing deterministic state logic | NOT RUN — explicitly outside the current project scope |
-| GitHub Actions | Compatibility workflow | Portable Bash regression checks | Pending remote run |
+| GitHub Actions | Compatibility workflow | Portable Bash regression checks | PASS — [run 47115139524](https://github.com/amirrezashf/claude-watch/actions/runs/47115139524) on `ac09c063c728d6132998d5989085affc489f9577` |
 
 The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evidence for Intel macOS or Windows. GitHub-hosted CI runs a newer Bash on Linux and does not replace this macOS Bash 3.2 evidence.
 
