@@ -22,7 +22,7 @@ The two entry points own platform command invocation, terminal input, time-zone 
 4. If a confirmed target is present while the current policy is unsafe, run the bounded, revalidated termination sequence.
 5. Render status and wait up to two seconds for a key.
 
-This flow is polling-based. It has no event-driven network invalidation, firewall enforcement, live internet/DNS/public-IP probe, telemetry, persistent state, background service, or live diagnostic worker.
+This flow is polling-based. It has no event-driven network invalidation, firewall enforcement, public-IP probe, telemetry, persistent state, or background service. Phase 05 adds a short-lived macOS diagnostic worker only after route verification; it has a bounded overall budget, single-flight state, cancellation on exit, and result-generation/routing revalidation.
 
 ## Network-state contract (Phase 03)
 
@@ -32,7 +32,13 @@ Each observation has seven fields: `kind`, `status`, `source`, `reason-code`, mo
 
 - `CANDIDATE` is a positive profile/interface/adapter signal but is never authorization. Phase 04 emits `VERIFIED` only for route/interface/address-correlated evidence.
 - `ABSENT` means every attempted source completed and produced no candidate. `ERROR` means required evidence failed; `UNKNOWN` means it was ambiguous, inaccessible, or insufficient. An invalid, expired, future-dated, or generation-mismatched record reduces to `STALE`.
-- `routing` is implemented in Phase 04. `internet`, `dns`, `protection`, and `quality` remain `NOT_IMPLEMENTED` with their owning future phase; none are initialized as healthy.
+- `routing` is implemented in Phase 04. On macOS, Phase 05 owns `internet`, `dns`, and `quality`; they start `UNKNOWN`, remain separate from VPN state, and become fresh only from route-gated evidence. `protection` remains `NOT_IMPLEMENTED`.
+
+## Connectivity diagnostics (Phase 05)
+
+The worker first rejects unsafe/unknown routing and proxy-configured environments; it never bypasses a proxy. It obtains configured system resolver addresses from `scutil --dns`, verifies every resolver route against the selected tunnel, resolves each configured hostname through the system resolver, verifies the selected destination route, performs bounded TCP/443 reachability, then uses `curl --resolve` for a TLS-verified HTTPS request with an exact expected status. Route selection can still change after the final check; that residual race is reported by discarding results whenever the routing generation changes.
+
+`INTERNET_UNAVAILABLE` needs two independent IP/TCP failures corroborated by two system-DNS failures. A DNS failure with IP reachability, one endpoint failure, a TLS failure, an HTTP captive-portal-like response, proxy configuration, missing tools, timeout, IPv4/IPv6 asymmetry, or contradictory successes is rendered as its own reason code or `UNKNOWN`/`CANDIDATE`; it is not called a VPN disconnect. ICMP is not used as decisive evidence. The worker makes no route, DNS, VPN, proxy, firewall, or system configuration change.
 
 The policy evaluator is deterministic: only a fresh `VERIFIED` VPN observation returns `AllowProcess`; `CANDIDATE`, `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, and `NOT_IMPLEMENTED` return `StopProcess`. `StopProcess` invokes the existing identity-guarded Claude termination path only. It neither changes routes nor blocks network traffic.
 
@@ -40,7 +46,7 @@ The time-zone transition keeps the existing confirmation/grace behavior, but it 
 
 ## Scheduling and time
 
-Fast legacy VPN collection is synchronous and remains on the safety path. Phase 03 adds a single-flight diagnostic-scheduler state machine for later slow diagnostics: it has explicit interval, timeout, generation, completion, and cancellation rules. No diagnostic worker is started in this phase, so there are no child processes or jobs to clean up; both entry points still cancel scheduler state on normal exit, interruption, and failure.
+Fast legacy VPN collection is synchronous and remains on the safety path. Phase 03 supplied the explicit interval, timeout, generation, completion, and cancellation state machine; Phase 05 uses it for the macOS worker. The worker is cancelled on normal exit, interruption, timeout, and route-generation change. Windows still has only the Phase 03 scheduler contract in the currently authorized scope.
 
 Windows uses `System.Diagnostics.Stopwatch` elapsed milliseconds for refresh deadlines and observation time. macOS Bash prefers `Time::HiRes` `CLOCK_MONOTONIC` when the system Perl capability is available; its Bash 3.2 fallback is `SECONDS`. Since Bash documents `SECONDS` as system-clock derived, a backwards fallback value becomes `STALE` rather than being accepted. Tests inject numeric times and cover that transition.
 

@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased — Phase 04
+## Unreleased — Phase 05 (partial platform coverage)
+
+- Added macOS route-gated, bounded connectivity diagnostics with system-DNS, TCP/443, TLS-verified HTTPS, strict expected response codes, single-flight scheduling, cancellation, and generation/routing result rejection.
+- Added conservative classification for unavailable internet, DNS-only failure, endpoint-specific/partial connectivity, TLS failure, proxy interference, and ambiguous evidence. Diagnostics do not modify the existing process policy or claim network enforcement.
+
+## Phase 04
 
 - Replaced the positive legacy VPN policy with route/interface/address-correlated `VERIFIED` evidence; profiles, interface names, adapters, and incomplete routes remain fail-closed candidates.
 - Added independent IPv4 default/split-default and IPv6 default-route analysis, explicit multiple-tunnel selection, macOS destination route lookups, Windows interface-index/metric evaluation, and deterministic fixtures for verified, ambiguous, and incomplete coverage.

@@ -84,6 +84,24 @@ schedule=$(claude_watch_diagnostic_schedule_complete "$schedule" 120 7 50)
 assert_equals 'idle|100|-1|-1' "$schedule" 'current diagnostic completion accepted'
 assert_equals 'idle|100|-1|-1' "$(claude_watch_diagnostic_schedule_cancel "$schedule")" 'diagnostic cancellation is idempotent'
 
+# Phase 05 classification is pure: fixtures supply evidence counts, never
+# public endpoints. ICMP is intentionally not used as outage evidence.
+assert_equals 'VERIFIED|https-validated|VERIFIED|system-dns-resolved|VERIFIED|connectivity-healthy' \
+    "$(claude_watch_connectivity_classify VERIFIED VERIFIED 2 2 2 2 2 2 none)" 'healthy independent connectivity evidence'
+assert_equals 'UNKNOWN|vpn-disconnected|UNKNOWN|diagnostic-skipped-route-unverified|UNKNOWN|vpn-disconnected' \
+    "$(claude_watch_connectivity_classify ABSENT ABSENT 0 0 0 0 0 0 none)" 'disconnected VPN skips active probes'
+assert_equals 'ABSENT|corroborated-ip-and-dns-failure|ERROR|system-dns-failed|ERROR|internet-unavailable' \
+    "$(claude_watch_connectivity_classify VERIFIED VERIFIED 0 2 0 2 0 0 timeout)" 'corroborated outage only'
+assert_equals 'VERIFIED|ip-reachable|ERROR|system-dns-failed|ERROR|dns-failure' \
+    "$(claude_watch_connectivity_classify VERIFIED VERIFIED 2 2 0 2 0 0 timeout)" 'DNS-only failure remains distinct'
+assert_equals 'CANDIDATE|ip-and-dns-reachable|VERIFIED|system-dns-resolved|ERROR|tls-validation-failed' \
+    "$(claude_watch_connectivity_classify VERIFIED VERIFIED 2 2 2 2 0 2 tls)" 'TLS failure is not a VPN disconnect'
+assert_equals 'CANDIDATE|partial-connectivity|VERIFIED|system-dns-resolved|CANDIDATE|partial-connectivity' \
+    "$(claude_watch_connectivity_classify VERIFIED VERIFIED 2 2 2 2 1 2 endpoint)" 'endpoint-specific partial connectivity'
+assert_equals 'UNKNOWN|proxy-configured|UNKNOWN|diagnostic-not-run-through-proxy|ERROR|proxy-interference-suspected' \
+    "$(claude_watch_connectivity_classify VERIFIED VERIFIED 0 0 0 0 0 0 proxy)" 'proxy configuration never bypassed'
+assert_fails 'invalid connectivity classification counts' claude_watch_connectivity_classify VERIFIED VERIFIED 3 2 2 2 2 2 none
+
 NETWORK_OBSERVATION_FRESH_MS=5000
 scutil() {
     case "$1:${2:-}" in

@@ -432,3 +432,100 @@ EOF
     [[ "$last_started" == -1 || "$last_started" =~ ^[0-9]+$ ]] || return 1
     printf 'idle|%s|-1|-1' "$last_started"
 }
+
+# Connectivity diagnostics deliberately keep transport facts separate from the
+# VPN/routing policy. Arguments are counts from independently configured
+# probes: IP/TCP, system DNS, and HTTPS/TLS respectively.  A single failed
+# destination is never enough to claim an internet outage.
+# Output is six safe tokens:
+# internet-status|internet-reason|dns-status|dns-reason|quality-status|quality-reason
+claude_watch_connectivity_classify() {
+    local routing_status="$1"
+    local vpn_status="$2"
+    local ip_success="$3"
+    local ip_attempted="$4"
+    local dns_success="$5"
+    local dns_attempted="$6"
+    local https_success="$7"
+    local https_attempted="$8"
+    local https_failure="$9"
+
+    claude_watch_network_status_is_valid "$routing_status" || return 1
+    claude_watch_network_status_is_valid "$vpn_status" || return 1
+    local value
+    for value in "$ip_success" "$ip_attempted" "$dns_success" "$dns_attempted" "$https_success" "$https_attempted"; do
+        claude_watch_network_nonnegative_integer "$value" || return 1
+    done
+    [[ "$https_failure" =~ ^(none|endpoint|tls|proxy|timeout|unavailable|malformed)$ ]] || return 1
+    (( ip_success <= ip_attempted && dns_success <= dns_attempted && https_success <= https_attempted )) || return 1
+
+    if [[ "$routing_status" != VERIFIED ]]; then
+        if [[ "$vpn_status" == ABSENT ]]; then
+            printf 'UNKNOWN|vpn-disconnected|UNKNOWN|diagnostic-skipped-route-unverified|UNKNOWN|vpn-disconnected'
+        else
+            printf 'UNKNOWN|diagnostic-skipped-route-unverified|UNKNOWN|diagnostic-skipped-route-unverified|UNKNOWN|route-unverified'
+        fi
+        return 0
+    fi
+
+    if [[ "$https_failure" == proxy ]]; then
+        printf 'UNKNOWN|proxy-configured|UNKNOWN|diagnostic-not-run-through-proxy|ERROR|proxy-interference-suspected'
+        return 0
+    fi
+
+    if (( ip_attempted == 0 )); then
+        printf 'UNKNOWN|ip-probe-unavailable|UNKNOWN|dns-not-attempted|UNKNOWN|diagnostic-tools-unavailable'
+        return 0
+    fi
+    if (( ip_success == 0 && ip_attempted >= 2 && dns_success == 0 && dns_attempted >= 2 )); then
+        printf 'ABSENT|corroborated-ip-and-dns-failure|ERROR|system-dns-failed|ERROR|internet-unavailable'
+        return 0
+    fi
+    if (( ip_success == 0 )); then
+        printf 'UNKNOWN|insufficient-ip-failure-evidence|UNKNOWN|dns-inconclusive|UNKNOWN|ip-reachability-inconclusive'
+        return 0
+    fi
+    if (( dns_attempted >= 2 && dns_success == 0 )); then
+        printf 'VERIFIED|ip-reachable|ERROR|system-dns-failed|ERROR|dns-failure'
+        return 0
+    fi
+    if (( dns_success == 0 )); then
+        printf 'CANDIDATE|ip-reachable-dns-inconclusive|UNKNOWN|dns-inconclusive|UNKNOWN|partial-connectivity'
+        return 0
+    fi
+    if (( https_attempted == 0 )); then
+        printf 'CANDIDATE|ip-and-dns-reachable|VERIFIED|system-dns-resolved|UNKNOWN|https-not-attempted'
+        return 0
+    fi
+    if (( https_success == https_attempted )); then
+        printf 'VERIFIED|https-validated|VERIFIED|system-dns-resolved|VERIFIED|connectivity-healthy'
+        return 0
+    fi
+    if (( https_success > 0 )); then
+        printf 'CANDIDATE|partial-connectivity|VERIFIED|system-dns-resolved|CANDIDATE|partial-connectivity'
+        return 0
+    fi
+    case "$https_failure" in
+        tls) printf 'CANDIDATE|ip-and-dns-reachable|VERIFIED|system-dns-resolved|ERROR|tls-validation-failed' ;;
+        proxy) printf 'CANDIDATE|ip-and-dns-reachable|VERIFIED|system-dns-resolved|ERROR|proxy-interference-suspected' ;;
+        timeout) printf 'CANDIDATE|ip-and-dns-reachable|VERIFIED|system-dns-resolved|CANDIDATE|https-timeout' ;;
+        *) printf 'CANDIDATE|ip-and-dns-reachable|VERIFIED|system-dns-resolved|CANDIDATE|endpoint-specific-failure' ;;
+    esac
+}
+
+claude_watch_connectivity_observations_from_classification() {
+    local classification="$1"
+    local observed_at="$2"
+    local valid_for="$3"
+    local generation="$4"
+    local internet_status internet_reason dns_status dns_reason quality_status quality_reason
+
+    IFS='|' read -r internet_status internet_reason dns_status dns_reason quality_status quality_reason <<EOF
+$classification
+EOF
+    claude_watch_network_observation_create internet "$internet_status" phase-05 "$internet_reason" "$observed_at" "$valid_for" "$generation" || return 1
+    printf '\n'
+    claude_watch_network_observation_create dns "$dns_status" phase-05 "$dns_reason" "$observed_at" "$valid_for" "$generation" || return 1
+    printf '\n'
+    claude_watch_network_observation_create quality "$quality_status" phase-05 "$quality_reason" "$observed_at" "$valid_for" "$generation"
+}

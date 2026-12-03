@@ -12,7 +12,9 @@ RESET='\033[0m'
 REFRESH_SECONDS=${CLAUDE_WATCH_REFRESH_SECONDS:-2}
 NETWORK_OBSERVATION_FRESH_MS=${CLAUDE_WATCH_OBSERVATION_FRESH_MS:-5000}
 NETWORK_DIAGNOSTIC_INTERVAL_MS=${CLAUDE_WATCH_DIAGNOSTIC_INTERVAL_MS:-30000}
-NETWORK_DIAGNOSTIC_TIMEOUT_MS=${CLAUDE_WATCH_DIAGNOSTIC_TIMEOUT_MS:-2000}
+NETWORK_DIAGNOSTIC_TIMEOUT_MS=${CLAUDE_WATCH_DIAGNOSTIC_TIMEOUT_MS:-5000}
+NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS=${CLAUDE_WATCH_DIAGNOSTIC_PROBE_TIMEOUT_MS:-1000}
+HTTPS_PROBES=${CLAUDE_WATCH_HTTPS_PROBES:-'clients3.google.com|/generate_204|204,www.cloudflare.com|/cdn-cgi/trace|200'}
 VPN_INTERFACE=${CLAUDE_WATCH_VPN_INTERFACE:-}
 IPV6_POLICY=${CLAUDE_WATCH_IPV6_POLICY:-required}
 ROUTE_DESTINATIONS_IPV4=${CLAUDE_WATCH_ROUTE_DESTINATIONS_IPV4:-'1.1.1.1,8.8.8.8'}
@@ -36,9 +38,25 @@ cleanup() {
     # Phase 03 creates no diagnostic workers.  Keep cancellation explicit so
     # later diagnostic phases have one exit boundary rather than orphaning work.
     CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE=$(claude_watch_diagnostic_schedule_cancel "${CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE:-idle|-1|-1|-1}") || true
+    if [[ -n "${CLAUDE_WATCH_DIAGNOSTIC_PID:-}" ]] && kill -0 "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null; then
+        kill -TERM "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null || true
+        wait "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null || true
+    fi
+    claude_watch_cleanup_diagnostic_workspace
     printf '\033[?25h\033[?1049l%bMonitor stopped.%b\n' "$CYAN" "$RESET"
     stty echo 2>/dev/null || true
     exit 0
+}
+
+claude_watch_cleanup_diagnostic_workspace() {
+    local workspace="${CLAUDE_WATCH_DIAGNOSTIC_DIR:-}"
+    case "$workspace" in
+        "${TMPDIR:-/tmp}"/claude-watch-diagnostic.*)
+            rm -f "$workspace/result" 2>/dev/null || true
+            rmdir "$workspace" 2>/dev/null || true
+            ;;
+    esac
+    CLAUDE_WATCH_DIAGNOSTIC_DIR=''
 }
 
 claude_watch_validate_configuration() {
@@ -46,6 +64,8 @@ claude_watch_validate_configuration() {
     claude_watch_network_nonnegative_integer "$NETWORK_OBSERVATION_FRESH_MS" && (( NETWORK_OBSERVATION_FRESH_MS > 0 )) || return 1
     claude_watch_network_nonnegative_integer "$NETWORK_DIAGNOSTIC_INTERVAL_MS" && (( NETWORK_DIAGNOSTIC_INTERVAL_MS > 0 )) || return 1
     claude_watch_network_nonnegative_integer "$NETWORK_DIAGNOSTIC_TIMEOUT_MS" && (( NETWORK_DIAGNOSTIC_TIMEOUT_MS > 0 )) || return 1
+    claude_watch_network_nonnegative_integer "$NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS" && (( NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS > 0 && NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS <= NETWORK_DIAGNOSTIC_TIMEOUT_MS )) || return 1
+    [[ "$HTTPS_PROBES" =~ ^[A-Za-z0-9.,\|/_~?=%-]+$ ]] || return 1
     [[ "$IPV6_POLICY" == required || "$IPV6_POLICY" == disabled ]] || return 1
 }
 
@@ -305,6 +325,125 @@ claude_watch_macos_interface_output() {
     ifconfig "$1" 2>&1
 }
 
+claude_watch_parse_dns_servers() {
+    sed -nE 's/^[[:space:]]*nameserver\[[0-9]+\][[:space:]]*:[[:space:]]*([0-9A-Fa-f:.]+).*$/\1/p' | sort -u
+}
+
+claude_watch_parse_system_dns_addresses() {
+    sed -nE 's/^[[:space:]]*ip_address:[[:space:]]*([0-9A-Fa-f:.]+).*$/\1/p' | sort -u
+}
+
+claude_watch_milliseconds_to_timeout_seconds() {
+    local milliseconds="$1"
+    claude_watch_network_nonnegative_integer "$milliseconds" || return 1
+    (( milliseconds > 0 )) || return 1
+    printf '%s' "$(( (milliseconds + 999) / 1000 ))"
+}
+
+# macOS has no portable timeout(1). This tiny Perl supervisor preserves a
+# bounded child lifetime without interpolating any command text through a shell.
+claude_watch_run_bounded() {
+    local timeout_seconds="$1"
+    shift
+    perl -e '
+        $seconds = shift @ARGV;
+        $pid = fork(); defined $pid or exit 125;
+        if (!$pid) { exec @ARGV; exit 127; }
+        $SIG{ALRM} = sub { kill "TERM", $pid; select undef, undef, undef, 0.1; kill "KILL", $pid; waitpid($pid, 0); exit 124; };
+        alarm $seconds; waitpid($pid, 0); exit($? >> 8);
+    ' "$timeout_seconds" "$@"
+}
+
+claude_watch_route_destination_matches_interface() {
+    local family="$1"
+    local destination="$2"
+    local interface="$3"
+    local output routed_interface
+    output=$(claude_watch_macos_route_get "$family" "$destination") || return 1
+    routed_interface=$(printf '%s\n' "$output" | claude_watch_parse_route_get_interface)
+    [[ "$routed_interface" == "$interface" ]]
+}
+
+# The worker uses only a privacy-minimal pair of configured HTTPS GETs. It
+# refuses proxy-configured sessions rather than bypassing them, pins each HTTPS
+# connection to the system-resolved, route-checked address, and leaves TLS
+# verification enabled. Its sole stdout is a validated classification record.
+claude_watch_macos_connectivity_worker() {
+    local interface="$1"
+    local probe_timeout_seconds dns_servers server host path expected addresses address family
+    local ip_success=0 ip_attempted=0 dns_success=0 dns_attempted=0 https_success=0 https_attempted=0 https_failure=none
+    local proxy_value status probe probes candidate
+
+    probe_timeout_seconds=$(claude_watch_milliseconds_to_timeout_seconds "$NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS") || return 1
+    for proxy_value in "${HTTPS_PROXY:-}" "${https_proxy:-}" "${ALL_PROXY:-}" "${all_proxy:-}"; do
+        if [[ -n "$proxy_value" ]]; then
+            claude_watch_connectivity_classify VERIFIED VERIFIED 0 0 0 0 0 0 proxy
+            return 0
+        fi
+    done
+    command -v curl >/dev/null 2>&1 && command -v dscacheutil >/dev/null 2>&1 && command -v nc >/dev/null 2>&1 || {
+        claude_watch_connectivity_classify VERIFIED VERIFIED 0 0 0 0 0 0 unavailable
+        return 0
+    }
+
+    dns_servers=$(scutil --dns 2>/dev/null | claude_watch_parse_dns_servers)
+    [[ -n "$dns_servers" ]] || { claude_watch_connectivity_classify VERIFIED VERIFIED 0 0 0 0 0 0 unavailable; return 0; }
+    while IFS= read -r server; do
+        [[ -n "$server" ]] || continue
+        case "$server" in *:*) family=ipv6 ;; *) family=ipv4 ;; esac
+        claude_watch_route_destination_matches_interface "$family" "$server" "$interface" || {
+            claude_watch_connectivity_classify UNKNOWN VERIFIED 0 0 0 0 0 0 none
+            return 0
+        }
+    done <<EOF
+$dns_servers
+EOF
+
+    probes=$(printf '%s' "$HTTPS_PROBES" | tr ',' '\n')
+    while IFS='|' read -r host path expected; do
+        [[ "$host" =~ ^[A-Za-z0-9.-]+$ && "$path" =~ ^/[A-Za-z0-9/_~.?=%-]*$ && "$expected" =~ ^[0-9]{3}$ ]] || continue
+        dns_attempted=$((dns_attempted + 1))
+        addresses=$(claude_watch_run_bounded "$probe_timeout_seconds" dscacheutil -q host -a name "$host" 2>/dev/null | claude_watch_parse_system_dns_addresses)
+        if [[ -z "$addresses" ]]; then
+            https_failure=timeout
+            continue
+        fi
+        dns_success=$((dns_success + 1))
+        address=''
+        while IFS= read -r candidate; do
+            [[ -n "$candidate" ]] || continue
+            case "$candidate" in *:*) family=ipv6 ;; *) family=ipv4 ;; esac
+            if claude_watch_route_destination_matches_interface "$family" "$candidate" "$interface"; then
+                address="$candidate"
+                break
+            fi
+        done <<EOF
+$addresses
+EOF
+        [[ -n "$address" ]] || { https_failure=endpoint; continue; }
+        ip_attempted=$((ip_attempted + 1))
+        if claude_watch_run_bounded "$probe_timeout_seconds" nc -G "$probe_timeout_seconds" -z "$address" 443 >/dev/null 2>&1; then
+            ip_success=$((ip_success + 1))
+        else
+            https_failure=timeout
+            continue
+        fi
+        https_attempted=$((https_attempted + 1))
+        status=$(claude_watch_run_bounded "$probe_timeout_seconds" curl --silent --show-error --output /dev/null --write-out '%{http_code}' --proto '=https' --tlsv1.2 --connect-timeout "$probe_timeout_seconds" --max-time "$probe_timeout_seconds" --resolve "$host:443:$address" "https://$host$path" 2>/dev/null)
+        if [[ "$status" == "$expected" ]]; then
+            https_success=$((https_success + 1))
+        elif [[ -z "$status" ]]; then
+            https_failure=tls
+        else
+            https_failure=endpoint
+        fi
+    done <<EOF
+$probes
+EOF
+
+    claude_watch_connectivity_classify VERIFIED VERIFIED "$ip_success" "$ip_attempted" "$dns_success" "$dns_attempted" "$https_success" "$https_attempted" "$https_failure"
+}
+
 claude_watch_set_vpn_observation() {
     # Preserve sibling routing evidence in the current shell.  Command
     # substitution would run the collector in a subshell and silently discard
@@ -427,6 +566,7 @@ claude_watch_collect_vpn_observation() {
     fi
 
     CLAUDE_WATCH_VPN_MESSAGE="route-verified $selected_interface (IPv4 $ipv4_coverage; IPv6 ${IPV6_POLICY})"
+    CLAUDE_WATCH_VPN_INTERFACE_OBSERVED="$selected_interface"
     claude_watch_set_routing_observation VERIFIED netstat route-correlated "$now" "$generation"
     claude_watch_set_vpn_observation VERIFIED routing route-interface-correlated "$now" "$generation"
 }
@@ -436,11 +576,74 @@ claude_watch_collect_network_state() {
     local generation="$2"
 
     claude_watch_collect_vpn_observation "$now" "$generation" || return 1
-    CLAUDE_WATCH_INTERNET_OBSERVATION=$(claude_watch_network_observation_create internet NOT_IMPLEMENTED phase-05 deferred-phase-05 "$now" 0 "$generation") || return 1
-    CLAUDE_WATCH_DNS_OBSERVATION=$(claude_watch_network_observation_create dns NOT_IMPLEMENTED phase-09 deferred-phase-09 "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_INTERNET_OBSERVATION=$(claude_watch_network_observation_create internet UNKNOWN phase-05 diagnostic-pending "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
+    CLAUDE_WATCH_DNS_OBSERVATION=$(claude_watch_network_observation_create dns UNKNOWN phase-05 diagnostic-pending "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
     [[ -n "${CLAUDE_WATCH_ROUTING_OBSERVATION:-}" ]] || CLAUDE_WATCH_ROUTING_OBSERVATION=$(claude_watch_network_observation_create routing UNKNOWN phase-04 routing-observation-unavailable "$now" 0 "$generation")
     CLAUDE_WATCH_PROTECTION_OBSERVATION=$(claude_watch_network_observation_create protection NOT_IMPLEMENTED phase-07 deferred-phase-07 "$now" 0 "$generation") || return 1
-    CLAUDE_WATCH_QUALITY_OBSERVATION=$(claude_watch_network_observation_create quality NOT_IMPLEMENTED phase-11 deferred-phase-11 "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_QUALITY_OBSERVATION=$(claude_watch_network_observation_create quality UNKNOWN phase-05 diagnostic-pending "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
+}
+
+claude_watch_set_connectivity_unknown() {
+    local now="$1" generation="$2" reason="$3"
+    CLAUDE_WATCH_INTERNET_OBSERVATION=$(claude_watch_network_observation_create internet UNKNOWN phase-05 "$reason" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation")
+    CLAUDE_WATCH_DNS_OBSERVATION=$(claude_watch_network_observation_create dns UNKNOWN phase-05 "$reason" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation")
+    CLAUDE_WATCH_QUALITY_OBSERVATION=$(claude_watch_network_observation_create quality UNKNOWN phase-05 "$reason" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation")
+}
+
+claude_watch_apply_connectivity_classification() {
+    local classification="$1" now="$2" generation="$3"
+    local records
+    records=$(claude_watch_connectivity_observations_from_classification "$classification" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
+    CLAUDE_WATCH_INTERNET_OBSERVATION=$(printf '%s\n' "$records" | sed -n '1p')
+    CLAUDE_WATCH_DNS_OBSERVATION=$(printf '%s\n' "$records" | sed -n '2p')
+    CLAUDE_WATCH_QUALITY_OBSERVATION=$(printf '%s\n' "$records" | sed -n '3p')
+    claude_watch_network_observation_is_valid "$CLAUDE_WATCH_INTERNET_OBSERVATION" &&
+        claude_watch_network_observation_is_valid "$CLAUDE_WATCH_DNS_OBSERVATION" &&
+        claude_watch_network_observation_is_valid "$CLAUDE_WATCH_QUALITY_OBSERVATION"
+}
+
+claude_watch_poll_connectivity_worker() {
+    local now="$1" generation="$2" classification
+    [[ -n "${CLAUDE_WATCH_DIAGNOSTIC_PID:-}" ]] || return 0
+    if kill -0 "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null; then
+        if (( now - CLAUDE_WATCH_DIAGNOSTIC_STARTED_AT > NETWORK_DIAGNOSTIC_TIMEOUT_MS )); then
+            kill -TERM "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null || true
+            wait "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null || true
+            CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE=$(claude_watch_diagnostic_schedule_cancel "$CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE")
+            claude_watch_set_connectivity_unknown "$now" "$generation" diagnostic-timeout
+            CLAUDE_WATCH_DIAGNOSTIC_PID=''
+            claude_watch_cleanup_diagnostic_workspace
+        fi
+        return 0
+    fi
+    wait "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null || true
+    classification=$(tr -d '\r\n' < "$CLAUDE_WATCH_DIAGNOSTIC_DIR/result" 2>/dev/null)
+    CLAUDE_WATCH_DIAGNOSTIC_PID=''
+    if [[ "$(claude_watch_network_effective_status "$CLAUDE_WATCH_ROUTING_OBSERVATION" "$now" "$generation")" != VERIFIED ]] ||
+       ! CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE=$(claude_watch_diagnostic_schedule_complete "$CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE" "$now" "$generation" "$NETWORK_DIAGNOSTIC_TIMEOUT_MS"); then
+        claude_watch_set_connectivity_unknown "$now" "$generation" diagnostic-result-discarded
+        claude_watch_cleanup_diagnostic_workspace
+        return 0
+    fi
+    claude_watch_apply_connectivity_classification "$classification" "$now" "$generation" ||
+        claude_watch_set_connectivity_unknown "$now" "$generation" diagnostic-malformed-result
+    claude_watch_cleanup_diagnostic_workspace
+}
+
+claude_watch_start_connectivity_worker() {
+    local now="$1" generation="$2"
+    [[ -z "${CLAUDE_WATCH_DIAGNOSTIC_PID:-}" ]] || return 0
+    [[ "$(claude_watch_network_effective_status "$CLAUDE_WATCH_ROUTING_OBSERVATION" "$now" "$generation")" == VERIFIED ]] || return 0
+    CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE=$(claude_watch_diagnostic_schedule_start "$CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE" "$now" "$generation" "$NETWORK_DIAGNOSTIC_INTERVAL_MS") || return 0
+    umask 077
+    CLAUDE_WATCH_DIAGNOSTIC_DIR=$(mktemp -d "${TMPDIR:-/tmp}/claude-watch-diagnostic.XXXXXX") || {
+        CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE=$(claude_watch_diagnostic_schedule_cancel "$CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE")
+        claude_watch_set_connectivity_unknown "$now" "$generation" diagnostic-workspace-unavailable
+        return 0
+    }
+    (claude_watch_macos_connectivity_worker "$CLAUDE_WATCH_VPN_INTERFACE_OBSERVED" > "$CLAUDE_WATCH_DIAGNOSTIC_DIR/result") &
+    CLAUDE_WATCH_DIAGNOSTIC_PID=$!
+    CLAUDE_WATCH_DIAGNOSTIC_STARTED_AT=$now
 }
 
 # Compatibility shim for callers that still expect a positive/negative result.
@@ -649,6 +852,10 @@ iran_hold=false
 last_termination_summary=''
 CLAUDE_WATCH_NETWORK_GENERATION=0
 CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE=$(claude_watch_diagnostic_schedule_new)
+CLAUDE_WATCH_DIAGNOSTIC_PID=''
+CLAUDE_WATCH_DIAGNOSTIC_DIR=''
+CLAUDE_WATCH_DIAGNOSTIC_STARTED_AT=0
+CLAUDE_WATCH_NETWORK_FINGERPRINT=''
 
 while true; do
     printf '\033[H'
@@ -668,12 +875,19 @@ while true; do
         timezone_ready=true
     fi
 
-    CLAUDE_WATCH_NETWORK_GENERATION=$((CLAUDE_WATCH_NETWORK_GENERATION + 1))
     network_now=$(claude_watch_now_milliseconds)
     if ! claude_watch_collect_network_state "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"; then
         CLAUDE_WATCH_VPN_OBSERVATION=$(claude_watch_network_observation_create vpn ERROR monitor observation-collection-failed \
             "$network_now" "$NETWORK_OBSERVATION_FRESH_MS" "$CLAUDE_WATCH_NETWORK_GENERATION")
     fi
+    network_fingerprint="$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2):$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 4):$(claude_watch_network_observation_field "$CLAUDE_WATCH_ROUTING_OBSERVATION" 2):$(claude_watch_network_observation_field "$CLAUDE_WATCH_ROUTING_OBSERVATION" 4):${CLAUDE_WATCH_VPN_INTERFACE_OBSERVED:-}"
+    if [[ "$network_fingerprint" != "$CLAUDE_WATCH_NETWORK_FINGERPRINT" ]]; then
+        CLAUDE_WATCH_NETWORK_GENERATION=$((CLAUDE_WATCH_NETWORK_GENERATION + 1))
+        CLAUDE_WATCH_NETWORK_FINGERPRINT="$network_fingerprint"
+        claude_watch_collect_network_state "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION" || true
+    fi
+    claude_watch_poll_connectivity_worker "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"
+    claude_watch_start_connectivity_worker "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"
     network_policy=$(claude_watch_network_policy_evaluate "$CLAUDE_WATCH_VPN_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     vpn_effective_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_VPN_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     if claude_watch_network_is_positive_vpn "$CLAUDE_WATCH_VPN_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"; then
@@ -818,6 +1032,12 @@ while true; do
     else
         printf '\033[2K%b\n' "${RED}${BOLD}VPN: Routing not verified — Claude auto-kill is armed${RESET}"
     fi
+
+    connectivity_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_INTERNET_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
+    connectivity_reason=$(claude_watch_network_observation_field "$CLAUDE_WATCH_INTERNET_OBSERVATION" 4)
+    dns_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_DNS_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
+    quality_reason=$(claude_watch_network_observation_field "$CLAUDE_WATCH_QUALITY_OBSERVATION" 4)
+    printf '\033[2K%b\n' "${YELLOW}${BOLD}CONNECTIVITY: ${connectivity_status} (${connectivity_reason}); DNS: ${dns_status}; diagnosis: ${quality_reason}. Route evidence remains separate; no protection or leak claim.${RESET}"
 
     if [[ "$timezone_enforcement" == false ]]; then
         printf '\033[2K%b\n' "${YELLOW}${BOLD}TIME ZONE: ${timezone:-Unknown} — protection skipped for this session${RESET}"
