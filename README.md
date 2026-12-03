@@ -2,6 +2,10 @@
 
 Claude Watch is an interactive terminal monitor for macOS and Windows. Every two seconds it identifies only supported Claude Desktop processes, obtains heuristic VPN evidence, and applies the project's existing time-zone policy. When the monitor considers its conditions unsafe, it attempts to stop confirmed local targets.
 
+## Attribution
+
+Original project: [omidkorat/claude-watch](https://github.com/omidkorat/claude-watch).
+
 > This is **not** a network-level kill switch. It does not install firewall rules, bind network traffic to a VPN, prove that traffic uses a VPN, or prevent traffic during monitor gaps. See [SECURITY.md](SECURITY.md) before relying on it for privacy or security.
 
 ## Current behavior
