@@ -22,7 +22,7 @@
 
 set -u
 
-UPSTREAM_REPO_URL="https://github.com/omidkorat/claude-watch.git"
+PROJECT_REPO_URL="https://github.com/amirrezashf/claude-watch.git"
 MANAGED_ROOT="$HOME/Library/Application Support/Claude Watch"
 MANAGED_REPO="$MANAGED_ROOT/repository"
 
@@ -115,16 +115,16 @@ $MANAGED_ROOT"
 
     if [ ! -d "$MANAGED_REPO/.git" ]; then
         info "No local Claude Watch repository was found."
-        info "Cloning the upstream repository..."
+        info "Cloning the project repository..."
 
         if [ -e "$MANAGED_REPO" ]; then
             rm -rf "$MANAGED_REPO" || die \
                 "Could not remove an incomplete managed repository."
         fi
 
-        if ! git clone --quiet --depth 1 "$UPSTREAM_REPO_URL" "$MANAGED_REPO"; then
+        if ! git clone --quiet --depth 1 "$PROJECT_REPO_URL" "$MANAGED_REPO"; then
             die "Could not clone:
-$UPSTREAM_REPO_URL"
+$PROJECT_REPO_URL"
         fi
 
         ok "Repository cloned."
