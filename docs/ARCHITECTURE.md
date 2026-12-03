@@ -63,3 +63,27 @@ On Windows, `Get-AppxPackage` supplies the approved AppX/MSIX install root rathe
 Phase 04 replaces the legacy positive decision with evidence-based route validation. macOS combines `scutil --nwi` candidate interfaces, `ifconfig` operational/address state, `netstat -rn` IPv4/IPv6 tables, and read-only `route -n get` destination samples. Windows combines `Get-NetAdapter`, `Get-NetIPInterface`, `Get-NetIPAddress`, and `Get-NetRoute`, correlating `InterfaceIndex` and selecting an unambiguous lowest route-plus-interface metric. Connected profiles and adapter names never verify a route. IPv4 accepts a default or paired OpenVPN split-default routes; IPv6 needs its own default unless explicitly disabled. Route verification does not establish internet health, application traffic traversal, leak absence, or enforcement. Phase 05 owns connectivity diagnostics; Phase 07 owns actual application-level enforcement.
 
 The Finder launcher is outside the monitor trust boundary: it may retrieve Git content before `exec`ing the script. Its update, clone, and deletion paths are not exercised by Phase 01 tests and are reserved for Phase 12 hardening.
+
+## Enforcement feasibility (Phase 06)
+
+There is still no network enforcement component. `protection` remains
+`NOT_IMPLEMENTED`; no observed VPN/routing status, process stop, installed
+third-party extension, or firewall configuration is represented as protection.
+
+Phase 06 records the proposed adapter boundary in
+[ADR-006](ADR-006-network-enforcement.md). It keeps the Bash and PowerShell
+entry points unprivileged and separates a future platform-native adapter from
+the polling loop. The adapter would receive a complete, fresh application
+identity plus selected-tunnel policy and could return `ENFORCED` only after
+verifying its own exact policy objects. It must fail closed for missing
+identity, unknown/stale tunnel evidence, partial installation, replacement
+events, and unverified delegated flows.
+
+PF and high-level Windows Firewall scripting are rejected as this project's
+per-application enforcement mechanism. macOS is blocked until this product has
+an approved Network Extension deployment and isolated traffic tests prove both
+source identity and permitted tunnel-path behavior. Windows WFP is a
+documentation-backed candidate but is blocked from Phase 07 integration until
+an authorized Windows host validates layer conditions, IPv4/IPv6 TCP/UDP,
+existing flows, failure behavior, and recovery. No implementation in this
+repository changes the current process-stop policy.

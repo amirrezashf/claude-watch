@@ -22,7 +22,7 @@ Reviewed 2026-12-03: fork `70b75fce94bd1f3523403db020820510e54b597e`; upstream `
 | 03 | Structured network-state architecture | Complete implementation: structured cross-platform observation/policy contract, freshness and generation guards, and deferred diagnostic scheduler; macOS Bash checks passed locally, Windows execution remains explicitly NOT RUN in the current scope |
 | 04 | VPN and routing verification | Complete implementation: route/interface/address correlation, IPv4/IPv6 coverage, explicit multiple-tunnel selection, conservative policy, and deterministic macOS fixtures; Windows implementation/fixtures are NOT RUN under the current scope |
 | 05 | Bounded connectivity diagnostics | Partial: macOS implementation and deterministic classifier coverage are present; Windows implementation and validation remain outside the authorized scope |
-| 06 | Enforcement feasibility and validation plan | Not started |
+| 06 | Enforcement feasibility and validation plan | Complete as a design decision: macOS is blocked pending product-owned Network Extension entitlement/deployment and traffic proof; Windows WFP is conditional but Phase 07 is blocked pending authorized Windows validation. No live enforcement was installed. See [ADR-006](ADR-006-network-enforcement.md). |
 | 07 | Application-level kill switch | Not started |
 | 08 | Privacy-conscious public IPv4/IPv6 monitoring | Not started |
 | 09 | DNS leak and application traffic verification | Not started |

@@ -26,6 +26,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest
 
 Do not run the monitor, Finder launcher, or an elevated time-zone command as a development check. Fixture tests replace process enumeration, VPN checks, termination, and retry sleeps; they must remain non-destructive.
 
+## Phase 06 boundary
+
+Phase 06 adds no native helper, privilege request, firewall rule, route,
+extension, or persistent service. Do not turn documentation examples into shell
+commands. Any Phase 07 prototype must be isolated, explicitly authorized, and
+use the `discover`/`prepare`/`install`/`verify`/`withdraw` contract in
+[ADR-006](ADR-006-network-enforcement.md). It may not flush PF, reset Windows
+Firewall, mutate a third-party VPN, or treat the monitor polling loop as an
+enforcement control.
+
 ## Official references
 
 - [Apple: change date and time on Mac](https://support.apple.com/guide/mac-help/change-the-date-and-time-mchlp2996/mac) — user-facing time-zone behavior; privileged command behavior still needs platform testing.
@@ -36,6 +46,8 @@ Do not run the monitor, Finder launcher, or an elevated time-zone command as a d
 - [GNU Bash `SECONDS`](https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html) — Bash 3.2 fallback timing is system-clock-derived; a backwards observation is rejected as stale. macOS prefers the locally available `Time::HiRes` monotonic clock when present.
 - [Microsoft `Stopwatch`](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.stopwatch.gettimestamp) — Windows uses elapsed stopwatch time for observation freshness and terminal refresh deadlines rather than `Get-Date` wall-clock deadlines.
 - [Microsoft `Stop-Job`](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/stop-job?view=powershell-5.1) and [Remove-Job](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/remove-job?view=powershell-5.1) — future Windows diagnostic workers must be stopped and removed. Phase 03 starts no jobs; its scheduler is only a tested state contract.
+- [Apple Network Extension entitlement](https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.developer.networking.networkextension), [TN3134 deployment guidance](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment), and [`NEFilterFlow`](https://developer.apple.com/documentation/networkextension/nefilterflow) — a macOS content filter is a system extension from macOS 10.15 and needs product-owned entitlement, signing/provisioning, and deployment validation.
+- [Microsoft WFP overview](https://learn.microsoft.com/en-us/windows/win32/fwp/windows-filtering-platform-start-page), [per-layer conditions](https://learn.microsoft.com/en-us/windows/win32/fwp/filtering-conditions-available-at-each-filtering-layer), [ALE stateful filtering](https://learn.microsoft.com/en-us/windows/win32/fwp/ale-stateful-filtering), and [transactions](https://learn.microsoft.com/en-us/windows/win32/fwp/transaction-management) — WFP is the only Windows candidate, not a claim that the required policy has been implemented or validated.
 - [Git: git-merge-base](https://git-scm.com/docs/git-merge-base) — fork/upstream ancestry comparison.
 - [GitHub Actions: automatic token authentication](https://docs.github.com/actions/security-for-github-actions/security-guides/automatic-token-authentication) — workflow permissions are explicitly limited to read-only contents.
 

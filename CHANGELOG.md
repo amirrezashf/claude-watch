@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — Phase 06 (feasibility and design only)
+
+- Added ADR-006 with an explicit network-enforcement threat model, lifecycle
+  contract, platform comparison, failure/recovery design, and reproducible
+  Phase 07 traffic matrix.
+- Rejected macOS PF, vendor-owned VPN enforcement, and high-level Windows
+  Firewall scripting as the project's application-level mechanism. macOS is
+  blocked pending a product-owned Network Extension entitlement/deployment and
+  isolated proof; Windows WFP remains a conditional candidate pending an
+  authorized Windows validation host.
+- Performed only read-only macOS capability inspection. No firewall rule,
+  helper, driver, system extension, VPN setting, route, or persistent service
+  was installed, and `protection` remains `NOT_IMPLEMENTED`.
+
 ## Unreleased — Phase 05 (partial platform coverage)
 
 - Added macOS route-gated, bounded connectivity diagnostics with system-DNS, TCP/443, TLS-verified HTTPS, strict expected response codes, single-flight scheduling, cancellation, and generation/routing result rejection.

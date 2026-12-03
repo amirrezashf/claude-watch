@@ -27,6 +27,14 @@ Phase 04 treats profiles and adapter/interface names only as `CANDIDATE` evidenc
 
 Route verification is limited evidence about local route selection. It neither proves internet reachability, VPN-server transport, DNS behavior, public IP, application traffic traversal, absence of more-specific exceptions, leak resistance, nor a kill switch. It makes no route, DNS, VPN, firewall, or network-setting changes.
 
+Phase 06 records what a later application-level enforcement feature would need,
+but adds no such feature. macOS is blocked pending a product-owned,
+Apple-approved Network Extension deployment and isolated traffic proof. Windows
+WFP is a conditional design candidate only and cannot proceed without an
+authorized Windows validation environment. PF, VPN names/extensions owned by
+other products, and firewall scripts are not presented as a kill switch. See
+[ADR-006](docs/ADR-006-network-enforcement.md).
+
 Phase 05 adds a macOS-only, bounded, single-flight connectivity worker. It starts only after fresh route verification, checks the selected route before DNS and before every pinned HTTPS destination, and discards a result if routing changes. It uses the system resolver, short TCP/443 reachability checks, and two small HTTPS GETs with normal certificate verification; it never sends credentials or application traffic. A configured proxy causes a truthful `proxy-interference-suspected` result rather than a proxy bypass. The defaults contact `clients3.google.com/generate_204` and `www.cloudflare.com/cdn-cgi/trace` at most once per 30 seconds; configure the interval, total/per-probe budgets, or the strict `host|path|expected-status` list with `CLAUDE_WATCH_DIAGNOSTIC_INTERVAL_MS`, `CLAUDE_WATCH_DIAGNOSTIC_TIMEOUT_MS`, `CLAUDE_WATCH_DIAGNOSTIC_PROBE_TIMEOUT_MS`, and `CLAUDE_WATCH_HTTPS_PROBES`.
 
 Diagnostics report `INTERNET_UNAVAILABLE` only after at least two IP/TCP and two system-DNS failures. DNS-only, TLS, proxy, endpoint-specific, partial, and ambiguous failures remain distinct and never change the existing route/process policy. A successful diagnostic does not prove protection, DNS-leak absence, public IP, application traffic routing, or a kill switch. Details are in [Architecture](docs/ARCHITECTURE.md).

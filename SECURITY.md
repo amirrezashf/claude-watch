@@ -15,6 +15,15 @@ Claude Watch is a local, interactive helper. Its current mitigation is process t
 - Route verification does not validate or block the VPN endpoint transport path, internet reachability, DNS, public IP, application traffic path, more-specific route exceptions, or leaks. `internet`, `dns`, `protection`, and `quality` remain deferred. The status display must not be interpreted as protection, leak prevention, or a kill switch.
 - Time-zone state is not a security signal and changing it is privileged system state. A failed or cancelled change can leave the monitor in a blocked state but does not protect network traffic.
 - The Finder launcher can clone and pull repository content before execution. It has no trusted revision or signature verification. Phase 12 owns its hardening. Do not execute its update or managed-clone paths for tests.
+- Phase 06 is an architecture decision, not a kill switch. The only documented
+  macOS app-flow candidate requires this product's Network Extension
+  entitlement, signed deployment, user approval, and traffic-level validation;
+  those prerequisites are absent, so macOS enforcement is blocked. Windows WFP
+  is only a conditional candidate pending an authorized Windows validation host
+  and tests for interface binding, IPv4/IPv6 TCP/UDP coverage, existing flows,
+  BFE behavior, and recovery. PF, vendor VPN extensions, and high-level
+  Windows Firewall scripting are not accepted substitutes. See
+  [ADR-006](docs/ADR-006-network-enforcement.md).
 
 ## Reporting a vulnerability
 
