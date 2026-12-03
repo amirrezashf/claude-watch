@@ -54,7 +54,7 @@ $vpnObservation = Get-LegacyVpnObservation -ObservedAt 100 -Generation 7 -Comman
 } -NetAdapterProvider { throw 'not called' } -CimAdapterProvider { throw 'not called' }
 Assert-Equal 'CANDIDATE' $vpnObservation.Status 'VPN connection fixture is a candidate'
 Assert-Equal 'Get-VpnConnection' $vpnObservation.Source 'VPN candidate source'
-Assert-Equal 'AllowProcess' (Get-NetworkPolicyDecision -VpnObservation $vpnObservation -Now 120 -Generation 7).Action 'candidate policy allows existing process behavior'
+Assert-Equal 'StopProcess' (Get-NetworkPolicyDecision -VpnObservation $vpnObservation -Now 120 -Generation 7).Action 'candidate policy is fail-closed'
 Assert-Equal 'STALE' (Get-NetworkObservationStatus -Observation $vpnObservation -Now 151 -Generation 7) 'expired observation is stale'
 Assert-Equal 'StopProcess' (Get-NetworkPolicyDecision -VpnObservation $vpnObservation -Now 120 -Generation 8).Action 'obsolete generation is fail-closed'
 
@@ -70,7 +70,13 @@ Assert-Equal 'StopProcess' (Get-NetworkPolicyDecision -VpnObservation $noVpn -No
 $malformedVpn = Get-LegacyVpnObservation -ObservedAt 100 -Generation 7 -CommandAvailable { param($Name) $Name -eq 'Get-VpnConnection' } -VpnConnectionProvider { [pscustomobject]@{ ConnectionStatus = 'Connected' } } -NetAdapterProvider { throw 'not called' } -CimAdapterProvider { throw 'not called' }
 Assert-Equal 'ERROR' $malformedVpn.Status 'malformed VPN output is an error'
 
-$networkState = Get-NetworkState -ObservedAt 100 -Generation 7 -CommandAvailable { param($Name) $false } -CimAdapterProvider { @() }
+$routeEvidence = Get-RouteVerifiedVpnObservation -ObservedAt 100 -Generation 7 -VpnConnectionProvider { param($AllUser) $Fixtures.VpnConnections } -NetAdapterProvider { [pscustomobject]$Fixtures.VpnAdapter } -NetIPInterfaceProvider { $Fixtures.NetIPInterfaces | ForEach-Object { [pscustomobject]$_ } } -NetIPAddressProvider { $Fixtures.NetIPAddresses | ForEach-Object { [pscustomobject]$_ } } -NetRouteProvider { $Fixtures.NetRoutes | ForEach-Object { [pscustomobject]$_ } }
+Assert-Equal 'VERIFIED' $routeEvidence.Vpn.Status 'route-correlated VPN evidence is verified'
+Assert-Equal 'VERIFIED' $routeEvidence.Routing.Status 'route evidence is reported separately'
+Assert-Equal 'AllowProcess' (Get-NetworkPolicyDecision -VpnObservation $routeEvidence.Vpn -Now 120 -Generation 7).Action 'verified policy allows existing process behavior'
+$incompleteRouteEvidence = Get-RouteVerifiedVpnObservation -ObservedAt 100 -Generation 7 -VpnConnectionProvider { param($AllUser) $Fixtures.VpnConnections } -NetAdapterProvider { [pscustomobject]$Fixtures.VpnAdapter } -NetIPInterfaceProvider { $Fixtures.NetIPInterfaces | ForEach-Object { [pscustomobject]$_ } } -NetIPAddressProvider { $Fixtures.NetIPAddresses | ForEach-Object { [pscustomobject]$_ } } -NetRouteProvider { @($Fixtures.NetRoutes | Where-Object { $_.AddressFamily -ne 'IPv6' } | ForEach-Object { [pscustomobject]$_ }) }
+Assert-Equal 'CANDIDATE' $incompleteRouteEvidence.Vpn.Status 'missing IPv6 coverage is not verified'
+$networkState = Get-NetworkState -ObservedAt 100 -Generation 7 -CommandAvailable { param($Name) $false } -CimAdapterProvider { @() } -NetAdapterProvider { [pscustomobject]$Fixtures.VpnAdapter } -NetIPInterfaceProvider { $Fixtures.NetIPInterfaces | ForEach-Object { [pscustomobject]$_ } } -NetIPAddressProvider { $Fixtures.NetIPAddresses | ForEach-Object { [pscustomobject]$_ } } -NetRouteProvider { $Fixtures.NetRoutes | ForEach-Object { [pscustomobject]$_ } }
 Assert-Equal 'NOT_IMPLEMENTED' $networkState.Internet.Status 'internet probe is explicitly deferred'
 Assert-Equal 'NOT_IMPLEMENTED' $networkState.Protection.Status 'network enforcement is explicitly deferred'
 

@@ -25,6 +25,17 @@ $NetworkDiagnosticTimeoutMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -N
 $RequiredTimeZone = 'Eastern Standard Time'
 $HomeTimeZone = 'Iran Standard Time'
 $VpnAdapterPattern = '(?i)(vpn|wireguard|wintun|openvpn|tailscale|nordlynx|proton|mullvad|anyconnect|globalprotect|fortinet|tap[-_ ]|tun[-_ ])'
+$VpnInterfaceIndexSetting = [Environment]::GetEnvironmentVariable('CLAUDE_WATCH_VPN_INTERFACE_INDEX')
+$Ipv6Policy = [Environment]::GetEnvironmentVariable('CLAUDE_WATCH_IPV6_POLICY')
+$script:ConfiguredVpnInterfaceIndex = $null
+if ([string]::IsNullOrWhiteSpace($Ipv6Policy)) { $Ipv6Policy = 'required' }
+if ($Ipv6Policy -notin @('required', 'disabled')) { throw 'CLAUDE_WATCH_IPV6_POLICY must be required or disabled.' }
+if (-not [string]::IsNullOrWhiteSpace($VpnInterfaceIndexSetting)) {
+    $script:ConfiguredVpnInterfaceIndex = 0
+    if (-not [int]::TryParse($VpnInterfaceIndexSetting, [ref]$script:ConfiguredVpnInterfaceIndex) -or $script:ConfiguredVpnInterfaceIndex -le 0) {
+        throw 'CLAUDE_WATCH_VPN_INTERFACE_INDEX must be a positive interface index.'
+    }
+}
 $ClaudeDesktopPackageFamilyName = 'Claude_pzs8sxrjxfjjc'
 $ClaudeDesktopExecutableName = 'Claude.exe'
 $ClaudeTerminationMaxTargets = 16
@@ -243,8 +254,8 @@ function Get-NetworkPolicyDecision {
 
     $status = Get-NetworkObservationStatus -Observation $VpnObservation -Now $Now -Generation $Generation
     switch ($status) {
-        'CANDIDATE' { return [pscustomobject]@{ Action = 'AllowProcess'; ReasonCode = 'legacy-vpn-candidate'; Status = $status } }
         'VERIFIED' { return [pscustomobject]@{ Action = 'AllowProcess'; ReasonCode = 'verified-vpn'; Status = $status } }
+        'CANDIDATE' { return [pscustomobject]@{ Action = 'StopProcess'; ReasonCode = 'vpn-candidate-unverified'; Status = $status } }
         'ABSENT' { return [pscustomobject]@{ Action = 'StopProcess'; ReasonCode = 'legacy-vpn-absent'; Status = $status } }
         'ERROR' { return [pscustomobject]@{ Action = 'StopProcess'; ReasonCode = 'legacy-vpn-error'; Status = $status } }
         'STALE' { return [pscustomobject]@{ Action = 'StopProcess'; ReasonCode = 'legacy-vpn-stale'; Status = $status } }
@@ -260,7 +271,7 @@ function Test-PositiveVpnObservation {
     )
 
     $status = Get-NetworkObservationStatus -Observation $Observation -Now $Now -Generation $Generation
-    return ($status -eq 'CANDIDATE' -or $status -eq 'VERIFIED')
+    return ($status -eq 'VERIFIED')
 }
 
 function New-NetworkDiagnosticSchedule {
@@ -526,6 +537,107 @@ function Get-LegacyVpnObservation {
     return New-NetworkObservation -Kind vpn -Status ABSENT -Source legacy-vpn -ReasonCode legacy-no-candidate -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
 }
 
+function Get-RouteCoverageForVpnInterface {
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Routes,
+        [Parameter(Mandatory = $true)][object[]]$IpInterfaces,
+        [Parameter(Mandatory = $true)][int]$InterfaceIndex,
+        [Parameter(Mandatory = $true)][ValidateSet('IPv4', 'IPv6')][string]$AddressFamily
+    )
+
+    $prefixes = if ($AddressFamily -eq 'IPv4') { @('0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1') } else { @('::/0') }
+    $interfaceMetrics = @{}
+    foreach ($ipInterface in @($IpInterfaces | Where-Object { $_.AddressFamily -eq $AddressFamily })) {
+        if ($null -ne $ipInterface.InterfaceIndex -and $null -ne $ipInterface.InterfaceMetric) {
+            $interfaceMetrics[[int]$ipInterface.InterfaceIndex] = [int64]$ipInterface.InterfaceMetric
+        }
+    }
+    $selected = @{}
+    foreach ($prefix in $prefixes) {
+        $matching = @($Routes | Where-Object { $_.AddressFamily -eq $AddressFamily -and $_.DestinationPrefix -eq $prefix -and $_.State -ne 'Invalid' })
+        if ($matching.Count -eq 0) { continue }
+        $ranked = @($matching | ForEach-Object {
+            $metric = [int64]$_.RouteMetric
+            if ($interfaceMetrics.ContainsKey([int]$_.InterfaceIndex)) { $metric += $interfaceMetrics[[int]$_.InterfaceIndex] }
+            [pscustomobject]@{ Route = $_; Metric = $metric }
+        } | Sort-Object Metric)
+        $best = $ranked[0].Metric
+        $winners = @($ranked | Where-Object { $_.Metric -eq $best })
+        if ($winners.Count -ne 1) { return 'ambiguous' }
+        $selected[$prefix] = [int]$winners[0].Route.InterfaceIndex
+    }
+
+    if ($selected.ContainsKey('0.0.0.0/0') -or $selected.ContainsKey('::/0')) {
+        if ($selected.Values -contains $InterfaceIndex) { return 'default' }
+        return 'physical-fallback'
+    }
+    if ($AddressFamily -eq 'IPv4' -and $selected['0.0.0.0/1'] -eq $InterfaceIndex -and $selected['128.0.0.0/1'] -eq $InterfaceIndex) {
+        return 'split-default'
+    }
+    return 'missing'
+}
+
+function Get-RouteVerifiedVpnObservation {
+    param(
+        [Parameter(Mandatory = $true)][int64]$ObservedAt,
+        [Parameter(Mandatory = $true)][int64]$Generation,
+        [scriptblock]$VpnConnectionProvider = { param([bool]$AllUser) if ($AllUser) { Get-VpnConnection -AllUserConnection -ErrorAction Stop } else { Get-VpnConnection -ErrorAction Stop } },
+        [scriptblock]$NetAdapterProvider = { Get-NetAdapter -ErrorAction Stop },
+        [scriptblock]$NetIPInterfaceProvider = { Get-NetIPInterface -ErrorAction Stop },
+        [scriptblock]$NetIPAddressProvider = { Get-NetIPAddress -ErrorAction Stop },
+        [scriptblock]$NetRouteProvider = { Get-NetRoute -ErrorAction Stop }
+    )
+
+    $profileCandidate = $false
+    try {
+        $profiles = @(& $VpnConnectionProvider $false) + @(& $VpnConnectionProvider $true)
+        $profileCandidate = @($profiles | Where-Object { $_.ConnectionStatus -eq 'Connected' }).Count -gt 0
+    }
+    catch {}
+    try {
+        $adapters = @(& $NetAdapterProvider | Where-Object { $_.Status -eq 'Up' -and (Test-VpnAdapter $_) -and $null -ne $_.InterfaceIndex })
+        $ipInterfaces = @(& $NetIPInterfaceProvider)
+        $addresses = @(& $NetIPAddressProvider)
+        $routes = @(& $NetRouteProvider)
+    }
+    catch {
+        return [pscustomobject]@{
+            Vpn = (New-NetworkObservation -Kind vpn -Status ERROR -Source NetTCPIP -ReasonCode route-or-interface-evidence-unavailable -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation)
+            Routing = (New-NetworkObservation -Kind routing -Status ERROR -Source NetTCPIP -ReasonCode route-or-interface-evidence-unavailable -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation)
+        }
+    }
+
+    $candidateIndexes = @($adapters | ForEach-Object { [int]$_.InterfaceIndex } | Sort-Object -Unique)
+    if ($null -ne $script:ConfiguredVpnInterfaceIndex) {
+        if ($candidateIndexes -notcontains $script:ConfiguredVpnInterfaceIndex) {
+            return [pscustomobject]@{ Vpn = (New-NetworkObservation -Kind vpn -Status UNKNOWN -Source NetAdapter -ReasonCode explicit-interface-not-candidate -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation); Routing = (New-NetworkObservation -Kind routing -Status UNKNOWN -Source NetTCPIP -ReasonCode route-not-evaluated -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation) }
+        }
+        $interfaceIndex = $script:ConfiguredVpnInterfaceIndex
+    }
+    elseif ($candidateIndexes.Count -eq 1) { $interfaceIndex = $candidateIndexes[0] }
+    elseif ($candidateIndexes.Count -gt 1) {
+        return [pscustomobject]@{ Vpn = (New-NetworkObservation -Kind vpn -Status UNKNOWN -Source NetAdapter -ReasonCode ambiguous-tunnel-identity -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation); Routing = (New-NetworkObservation -Kind routing -Status UNKNOWN -Source NetTCPIP -ReasonCode route-not-evaluated -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation) }
+    }
+    elseif ($profileCandidate) {
+        return [pscustomobject]@{ Vpn = (New-NetworkObservation -Kind vpn -Status CANDIDATE -Source Get-VpnConnection -ReasonCode profile-not-route-correlated -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation); Routing = (New-NetworkObservation -Kind routing -Status UNKNOWN -Source NetTCPIP -ReasonCode no-tunnel-interface -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation) }
+    }
+    else {
+        return [pscustomobject]@{ Vpn = (New-NetworkObservation -Kind vpn -Status ABSENT -Source NetAdapter -ReasonCode no-vpn-candidate -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation); Routing = (New-NetworkObservation -Kind routing -Status ABSENT -Source NetTCPIP -ReasonCode no-tunnel-interface -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation) }
+    }
+
+    $operational = @($ipInterfaces | Where-Object { $_.InterfaceIndex -eq $interfaceIndex -and $_.ConnectionState -eq 'Connected' })
+    $usableAddress = @($addresses | Where-Object { $_.InterfaceIndex -eq $interfaceIndex -and $_.IPAddress -notmatch '^(fe80:|169\.254\.)' })
+    if ($operational.Count -eq 0 -or $usableAddress.Count -eq 0) {
+        return [pscustomobject]@{ Vpn = (New-NetworkObservation -Kind vpn -Status CANDIDATE -Source NetIPInterface -ReasonCode interface-not-operational -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation); Routing = (New-NetworkObservation -Kind routing -Status UNKNOWN -Source NetTCPIP -ReasonCode route-not-evaluated -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation) }
+    }
+    $ipv4 = Get-RouteCoverageForVpnInterface -Routes $routes -IpInterfaces $ipInterfaces -InterfaceIndex $interfaceIndex -AddressFamily IPv4
+    $ipv6 = Get-RouteCoverageForVpnInterface -Routes $routes -IpInterfaces $ipInterfaces -InterfaceIndex $interfaceIndex -AddressFamily IPv6
+    if ($ipv4 -notin @('default', 'split-default') -or ($Ipv6Policy -eq 'required' -and $ipv6 -ne 'default')) {
+        return [pscustomobject]@{ Vpn = (New-NetworkObservation -Kind vpn -Status CANDIDATE -Source NetTCPIP -ReasonCode route-not-tunnel -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation); Routing = (New-NetworkObservation -Kind routing -Status CANDIDATE -Source NetTCPIP -ReasonCode route-coverage-incomplete -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation) }
+    }
+    return [pscustomobject]@{ Vpn = (New-NetworkObservation -Kind vpn -Status VERIFIED -Source NetTCPIP -ReasonCode route-interface-correlated -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation); Routing = (New-NetworkObservation -Kind routing -Status VERIFIED -Source NetTCPIP -ReasonCode route-correlated -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation) }
+}
+
 function Get-NetworkState {
     param(
         [Parameter(Mandatory = $true)][int64]$ObservedAt,
@@ -533,14 +645,17 @@ function Get-NetworkState {
         [scriptblock]$CommandAvailable = { param([string]$Name) [bool](Get-Command -Name $Name -ErrorAction SilentlyContinue) },
         [scriptblock]$VpnConnectionProvider = { param([bool]$AllUser) if ($AllUser) { Get-VpnConnection -AllUserConnection -ErrorAction Stop } else { Get-VpnConnection -ErrorAction Stop } },
         [scriptblock]$NetAdapterProvider = { Get-NetAdapter -ErrorAction Stop },
-        [scriptblock]$CimAdapterProvider = { Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction Stop }
+        [scriptblock]$CimAdapterProvider = { Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction Stop },
+        [scriptblock]$NetIPInterfaceProvider = { Get-NetIPInterface -ErrorAction Stop },
+        [scriptblock]$NetIPAddressProvider = { Get-NetIPAddress -ErrorAction Stop },
+        [scriptblock]$NetRouteProvider = { Get-NetRoute -ErrorAction Stop }
     )
-
+    $routeEvidence = Get-RouteVerifiedVpnObservation -ObservedAt $ObservedAt -Generation $Generation -VpnConnectionProvider $VpnConnectionProvider -NetAdapterProvider $NetAdapterProvider -NetIPInterfaceProvider $NetIPInterfaceProvider -NetIPAddressProvider $NetIPAddressProvider -NetRouteProvider $NetRouteProvider
     return [pscustomobject]@{
-        Vpn = (Get-LegacyVpnObservation -ObservedAt $ObservedAt -Generation $Generation -CommandAvailable $CommandAvailable -VpnConnectionProvider $VpnConnectionProvider -NetAdapterProvider $NetAdapterProvider -CimAdapterProvider $CimAdapterProvider)
+        Vpn = $routeEvidence.Vpn
         Internet = (New-NetworkObservation -Kind internet -Status NOT_IMPLEMENTED -Source phase-05 -ReasonCode deferred-phase-05 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
         Dns = (New-NetworkObservation -Kind dns -Status NOT_IMPLEMENTED -Source phase-09 -ReasonCode deferred-phase-09 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
-        Routing = (New-NetworkObservation -Kind routing -Status NOT_IMPLEMENTED -Source phase-04 -ReasonCode deferred-phase-04 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
+        Routing = $routeEvidence.Routing
         Protection = (New-NetworkObservation -Kind protection -Status NOT_IMPLEMENTED -Source phase-07 -ReasonCode deferred-phase-07 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
         Quality = (New-NetworkObservation -Kind quality -Status NOT_IMPLEMENTED -Source phase-11 -ReasonCode deferred-phase-11 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
     }
@@ -557,9 +672,9 @@ function Get-VpnStatus {
     )
 
     $now = Get-NetworkNowMilliseconds
-    $observation = Get-LegacyVpnObservation -ObservedAt $now -Generation 0 -CommandAvailable $CommandAvailable -VpnConnectionProvider $VpnConnectionProvider -NetAdapterProvider $NetAdapterProvider -CimAdapterProvider $CimAdapterProvider
+    $observation = (Get-NetworkState -ObservedAt $now -Generation 0 -CommandAvailable $CommandAvailable -VpnConnectionProvider $VpnConnectionProvider -NetAdapterProvider $NetAdapterProvider -CimAdapterProvider $CimAdapterProvider).Vpn
     if (Test-PositiveVpnObservation -Observation $observation -Now $now -Generation 0) {
-        return 'Legacy VPN candidate detected (not verified)'
+        return 'VPN routing verified (not internet or application traffic)'
     }
     return $null
 }
@@ -754,16 +869,16 @@ function Show-Status {
 
     Write-StatusLine ''
     if ($vpnCandidate) {
-        Write-StatusLine ('VPN: Legacy candidate ({0}) - not verified; no network enforcement' -f $VpnObservation.Source) Yellow
+        Write-StatusLine ('VPN: Route verified ({0}) - no internet, traffic, leak, or enforcement claim' -f $VpnObservation.Source) Yellow
     }
     elseif ($NetworkPolicy.Status -eq 'ERROR') {
-        Write-StatusLine 'VPN: Legacy detection error - Claude process stop is armed; no network enforcement' Red
+        Write-StatusLine 'VPN: Evidence collection error - Claude process stop is armed; no network enforcement' Red
     }
     elseif ($NetworkPolicy.Status -eq 'STALE') {
         Write-StatusLine 'VPN: Stale observation - Claude process stop is armed; no network enforcement' Red
     }
     else {
-        Write-StatusLine 'VPN: Not connected - Claude auto-kill is armed' Red
+        Write-StatusLine 'VPN: Routing not verified - Claude auto-kill is armed' Red
     }
 
     Write-StatusLine ''
@@ -789,21 +904,21 @@ function Show-Status {
         Write-StatusLine 'STANDBY: Iran time is restored. Press [T] to prepare New York before opening Claude.' Yellow
     }
     elseif ($vpnCandidate -and -not $TimeZoneEnforced) {
-        Write-StatusLine 'READY: Legacy VPN candidate detected. Tunnel connectivity is not verified.' Yellow
+        Write-StatusLine 'READY: VPN routing is verified. Internet and application traffic are not verified.' Yellow
     }
     elseif ($vpnCandidate -and $CurrentTimeZone -eq $RequiredTimeZone) {
         if ($TimeZoneChangedTo -eq $RequiredTimeZone) {
             Write-StatusLine 'READY: Time zone changed to New York. You can open Claude now.' Green
         }
         else {
-            Write-StatusLine 'READY: Legacy VPN candidate and New York time zone observed. Tunnel connectivity is not verified.' Yellow
+            Write-StatusLine 'READY: VPN routing and New York time zone observed. Internet and application traffic are not verified.' Yellow
         }
     }
     elseif (-not $vpnCandidate -and -not $TimeZoneEnforced) {
-        Write-StatusLine 'PROCESS POLICY: Legacy VPN evidence is not positive. Claude is stopped; network traffic is not blocked.' Red
+        Write-StatusLine 'PROCESS POLICY: VPN routing is not verified. Claude is stopped; network traffic is not blocked.' Red
     }
     elseif (-not $vpnCandidate -and $TimeZoneSynced) {
-        Write-StatusLine 'PROCESS POLICY: Tehran time is restored; Claude is stopped until a legacy VPN candidate appears.' Red
+        Write-StatusLine 'PROCESS POLICY: Tehran time is restored; Claude is stopped until VPN routing is verified.' Red
     }
     else {
         Write-StatusLine ''
@@ -820,10 +935,10 @@ function Show-Status {
 }
 
 function Invoke-SelfTest {
-    $networkSample = New-NetworkObservation -Kind vpn -Status CANDIDATE -Source self-test -ReasonCode legacy-profile-connected -ObservedAt 100 -ValidFor 50 -Generation 1
-    if ((Get-NetworkObservationStatus -Observation $networkSample -Now 120 -Generation 1) -ne 'CANDIDATE') { throw 'Fresh network observation failed.' }
+    $networkSample = New-NetworkObservation -Kind vpn -Status VERIFIED -Source self-test -ReasonCode route-interface-correlated -ObservedAt 100 -ValidFor 50 -Generation 1
+    if ((Get-NetworkObservationStatus -Observation $networkSample -Now 120 -Generation 1) -ne 'VERIFIED') { throw 'Fresh network observation failed.' }
     if ((Get-NetworkObservationStatus -Observation $networkSample -Now 151 -Generation 1) -ne 'STALE') { throw 'Expired network observation failed.' }
-    if ((Get-NetworkPolicyDecision -VpnObservation $networkSample -Now 120 -Generation 1).Action -ne 'AllowProcess') { throw 'Network policy candidate transition failed.' }
+    if ((Get-NetworkPolicyDecision -VpnObservation $networkSample -Now 120 -Generation 1).Action -ne 'AllowProcess') { throw 'Network policy verified transition failed.' }
     $diagnosticSchedule = New-NetworkDiagnosticSchedule
     if (-not (Start-NetworkDiagnosticSchedule -Schedule $diagnosticSchedule -Now 100 -Generation 1 -Interval 50)) { throw 'Diagnostic schedule start failed.' }
     if (Complete-NetworkDiagnosticSchedule -Schedule $diagnosticSchedule -Now 151 -Generation 1 -Timeout 50) { throw 'Diagnostic timeout was accepted.' }

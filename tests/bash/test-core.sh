@@ -50,11 +50,29 @@ assert_equals 'CANDIDATE' "$(claude_watch_network_effective_status "$vpn_observa
 assert_equals 'STALE' "$(claude_watch_network_effective_status "$vpn_observation" 151 7)" 'expired observation becomes stale'
 assert_equals 'STALE' "$(claude_watch_network_effective_status "$vpn_observation" 120 8)" 'obsolete generation becomes stale'
 assert_equals 'STALE' "$(claude_watch_network_effective_status "$vpn_observation" 99 7)" 'backwards fallback clock becomes stale'
-assert_equals 'allow-process|legacy-vpn-candidate' "$(claude_watch_network_policy_evaluate "$vpn_observation" 120 7)" 'candidate policy is deterministic'
+assert_equals 'stop-process|vpn-candidate-unverified' "$(claude_watch_network_policy_evaluate "$vpn_observation" 120 7)" 'candidate policy is fail-closed'
+vpn_verified_observation=$(claude_watch_network_observation_create vpn VERIFIED fixture route-interface-correlated 100 50 7)
+assert_equals 'allow-process|verified-vpn' "$(claude_watch_network_policy_evaluate "$vpn_verified_observation" 120 7)" 'verified policy allows existing process behavior'
 vpn_error_observation=$(claude_watch_network_observation_create vpn ERROR fixture legacy-command-failed 100 50 7)
 assert_equals 'stop-process|legacy-vpn-error' "$(claude_watch_network_policy_evaluate "$vpn_error_observation" 120 7)" 'failed legacy collection is fail-closed'
 assert_fails 'invalid network status rejected' claude_watch_network_observation_create vpn CONNECTED fixture invalid 0 1 1
 assert_fails 'malformed network observation rejected' claude_watch_network_observation_is_valid 'vpn|CANDIDATE|fixture'
+
+route_fixture=$'Destination Gateway Flags Netif\ndefault 10.0.0.1 UGSc utun3\n0/1 10.0.0.1 UGSc utun3\n128/1 10.0.0.1 UGSc utun3'
+route_records=$(printf '%s\n' "$route_fixture" | claude_watch_parse_route_interfaces)
+assert_equals 'default' "$(claude_watch_route_coverage_for_interface "$route_records" ipv4 utun3)" 'IPv4 default route is correlated to tunnel'
+assert_equals 'physical-fallback' "$(claude_watch_route_coverage_for_interface "$route_records" ipv4 en0)" 'physical default route is not tunnel coverage'
+split_records=$(claude_watch_parse_route_interfaces < "$TEST_DIR/../fixtures/macos/netstat-routes.txt")
+assert_equals 'split-default' "$(claude_watch_route_coverage_for_interface "$split_records" ipv4 utun3)" 'OpenVPN split defaults cover IPv4'
+assert_equals 'missing' "$(claude_watch_route_coverage_for_interface "$split_records" ipv6 utun3)" 'IPv6 needs an independent default route'
+ipv6_records=$(claude_watch_parse_route_interfaces < "$TEST_DIR/../fixtures/macos/netstat-ipv6-tunnel-default.txt")
+assert_equals 'default' "$(claude_watch_route_coverage_for_interface "$ipv6_records" ipv6 utun3)" 'IPv6 default route is independently correlated'
+physical_records=$(claude_watch_parse_route_interfaces < "$TEST_DIR/../fixtures/macos/netstat-physical-default.txt")
+assert_equals 'physical-fallback' "$(claude_watch_route_coverage_for_interface "$physical_records" ipv4 utun3)" 'more-preferred physical default defeats partial tunnel routes'
+assert_equals 'utun3' "$(claude_watch_select_vpn_interface $'utun3\nutun3' '')" 'single candidate selects stable interface'
+assert_fails 'multiple tunnel candidates are ambiguous without explicit selection' claude_watch_select_vpn_interface $'utun2\nutun3' ''
+assert_equals 'utun2' "$(claude_watch_select_vpn_interface $'utun2\nutun3' utun2)" 'explicit tunnel selection resolves ambiguity'
+assert_fails 'explicit interface must be a candidate' claude_watch_select_vpn_interface 'utun2' utun3
 
 schedule=$(claude_watch_diagnostic_schedule_new)
 schedule=$(claude_watch_diagnostic_schedule_start "$schedule" 100 7 50)
@@ -68,18 +86,44 @@ assert_equals 'idle|100|-1|-1' "$(claude_watch_diagnostic_schedule_cancel "$sche
 
 NETWORK_OBSERVATION_FRESH_MS=5000
 scutil() {
-    case "$1:$2" in
+    case "$1:${2:-}" in
+        --nc:list) printf 'Connected services in the current set:\n* (Connected) \"Fixture VPN\"\n' ;;
+        --nwi:) printf 'Network interfaces: en0, utun3\n' ;;
+    esac
+}
+netstat() {
+    case "$3" in
+        inet) printf 'Destination Gateway Flags Netif\ndefault 10.0.0.1 UGSc utun3\n' ;;
+        inet6) printf 'Destination Gateway Flags Netif\ndefault fe80::1 UGSc utun3\n' ;;
+    esac
+}
+ifconfig() { printf 'utun3: flags=8051<UP,POINTOPOINT,RUNNING>\n\tinet 10.0.0.2 --> 10.0.0.1 netmask 0xffffffff\n'; }
+route() { printf '   interface: utun3\n'; }
+claude_watch_collect_vpn_observation 200 9
+assert_equals 'VERIFIED' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2)" 'profile and route-correlated tunnel become verified'
+assert_equals 'routing' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 3)" 'verified source is retained'
+assert_equals 'VERIFIED' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_ROUTING_OBSERVATION" 2)" 'routing observation is verified independently'
+scutil() {
+    case "$1:${2:-}" in
         --nc:list) printf 'Connected services in the current set:\n* (Connected) \"Fixture VPN\"\n' ;;
         --nwi:) printf 'Network interfaces: en0\n' ;;
     esac
 }
-netstat() { printf 'Destination Gateway Flags Netif\ndefault 1.1.1.1 UGSc en0\n'; }
-CLAUDE_WATCH_VPN_OBSERVATION=$(claude_watch_collect_vpn_observation 200 9)
-assert_equals 'CANDIDATE' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2)" 'legacy service becomes candidate, not verified'
-assert_equals 'scutil-nc' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 3)" 'candidate source is retained'
+netstat() { printf 'Destination Gateway Flags Netif\ndefault 192.168.1.1 UGSc en0\n'; }
+claude_watch_collect_vpn_observation 200 9
+assert_equals 'CANDIDATE' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2)" 'connected profile without tunnel route remains a candidate'
+assert_equals 'UNKNOWN' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_ROUTING_OBSERVATION" 2)" 'profile-only route evidence is unknown'
+scutil() {
+    case "$1:${2:-}" in
+        --nc:list) printf 'Connected services in the current set:\n* (Connected) \"Fixture VPN\"\n' ;;
+        --nwi:) printf 'Network interfaces: en0, utun2, utun3\n' ;;
+    esac
+}
+claude_watch_collect_vpn_observation 200 9
+assert_equals 'UNKNOWN' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2)" 'multiple candidates are not guessed'
 scutil() { return 1; }
 netstat() { return 1; }
-CLAUDE_WATCH_VPN_OBSERVATION=$(claude_watch_collect_vpn_observation 200 9)
+claude_watch_collect_vpn_observation 200 9
 assert_equals 'ERROR' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2)" 'command failures are not silently treated as disconnected'
 
 signals=''

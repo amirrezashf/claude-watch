@@ -30,13 +30,13 @@ Each observation has seven fields: `kind`, `status`, `source`, `reason-code`, mo
 
 `kind` is one of `vpn`, `internet`, `dns`, `routing`, `protection`, or `quality`. `status` is one of `UNKNOWN`, `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `STALE`, or `NOT_IMPLEMENTED`.
 
-- `CANDIDATE` is a positive legacy interface/profile/route signal only. Phase 03 never emits `VERIFIED`; that is reserved for the Phase 04 evidence contract.
-- `ABSENT` means every attempted legacy source completed and produced no candidate. `ERROR` means a source failed (and Windows also classifies malformed provider objects as an error); `UNKNOWN` means no source was available. An invalid, expired, future-dated, or generation-mismatched record reduces to `STALE`.
-- `internet`, `dns`, `routing`, `protection`, and `quality` are explicitly `NOT_IMPLEMENTED` with their owning future phase. They are never initialized as healthy.
+- `CANDIDATE` is a positive profile/interface/adapter signal but is never authorization. Phase 04 emits `VERIFIED` only for route/interface/address-correlated evidence.
+- `ABSENT` means every attempted source completed and produced no candidate. `ERROR` means required evidence failed; `UNKNOWN` means it was ambiguous, inaccessible, or insufficient. An invalid, expired, future-dated, or generation-mismatched record reduces to `STALE`.
+- `routing` is implemented in Phase 04. `internet`, `dns`, `protection`, and `quality` remain `NOT_IMPLEMENTED` with their owning future phase; none are initialized as healthy.
 
-The policy evaluator is deterministic: only a fresh `CANDIDATE` or future `VERIFIED` VPN observation returns `AllowProcess`; `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, and `NOT_IMPLEMENTED` return `StopProcess`. `StopProcess` invokes the existing identity-guarded Claude termination path only. It neither changes routes nor blocks network traffic. This preserves the former behavior where a non-positive legacy check stops a confirmed Claude target, while correcting the prior silent conversion of collection errors into “disconnected.”
+The policy evaluator is deterministic: only a fresh `VERIFIED` VPN observation returns `AllowProcess`; `CANDIDATE`, `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, and `NOT_IMPLEMENTED` return `StopProcess`. `StopProcess` invokes the existing identity-guarded Claude termination path only. It neither changes routes nor blocks network traffic.
 
-The time-zone transition keeps the existing confirmation/grace behavior, but it consumes only the fresh positive legacy observation. A candidate is never rendered as a verified VPN, protected network, or network-level block.
+The time-zone transition keeps the existing confirmation/grace behavior, but it consumes only fresh verified route evidence. A candidate is never rendered as a verified VPN, protected network, or network-level block.
 
 ## Scheduling and time
 
@@ -54,6 +54,6 @@ On Windows, `Get-AppxPackage` supplies the approved AppX/MSIX install root rathe
 
 ## Boundaries and deferred design
 
-The monitor's legacy VPN detection is still heuristic and must not become VPN verification, diagnostics, or network enforcement. Phase 03 establishes the structured state boundary; Phase 04 owns evidence-based route/VPN validation; Phase 05 owns connectivity diagnostics; Phase 07 owns actual application-level enforcement. Phase 03 does not alter process identity safeguards or introduce network-level protection.
+Phase 04 replaces the legacy positive decision with evidence-based route validation. macOS combines `scutil --nwi` candidate interfaces, `ifconfig` operational/address state, `netstat -rn` IPv4/IPv6 tables, and read-only `route -n get` destination samples. Windows combines `Get-NetAdapter`, `Get-NetIPInterface`, `Get-NetIPAddress`, and `Get-NetRoute`, correlating `InterfaceIndex` and selecting an unambiguous lowest route-plus-interface metric. Connected profiles and adapter names never verify a route. IPv4 accepts a default or paired OpenVPN split-default routes; IPv6 needs its own default unless explicitly disabled. Route verification does not establish internet health, application traffic traversal, leak absence, or enforcement. Phase 05 owns connectivity diagnostics; Phase 07 owns actual application-level enforcement.
 
 The Finder launcher is outside the monitor trust boundary: it may retrieve Git content before `exec`ing the script. Its update, clone, and deletion paths are not exercised by Phase 01 tests and are reserved for Phase 12 hardening.

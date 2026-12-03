@@ -15,7 +15,7 @@ bash ./tests/bash/test-core.sh
 bash ./claude-watch.sh --self-test
 ```
 
-Phase 03 accepts only positive integer environment overrides for `CLAUDE_WATCH_REFRESH_SECONDS`, `CLAUDE_WATCH_OBSERVATION_FRESH_MS`, `CLAUDE_WATCH_DIAGNOSTIC_INTERVAL_MS`, and `CLAUDE_WATCH_DIAGNOSTIC_TIMEOUT_MS`. These affect local timing only; no override enables a network probe or enforcement.
+Phase 04 retains the positive-integer timing overrides and adds `CLAUDE_WATCH_VPN_INTERFACE` on macOS or `CLAUDE_WATCH_VPN_INTERFACE_INDEX` on Windows for an explicit selection when several tunnel candidates exist. `CLAUDE_WATCH_IPV6_POLICY` is `required` by default; only the explicit `disabled` value permits a verified route observation without IPv6 default-route evidence. These settings affect evidence selection only; no override changes routes, DNS, VPN, firewall, or enforcement.
 
 Windows fixture commands are retained for a future, explicitly authorized Windows validation scope. Do not run them under the current project scope:
 
@@ -32,6 +32,7 @@ Do not run the monitor, Finder launcher, or an elevated time-zone command as a d
 - [Apple `ps` manual](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man1/ps.1.html) — `lstart` records command start time; command/argument output is not a trustworthy identity source.
 - [Microsoft: Win32_Process](https://learn.microsoft.com/windows/win32/cimwin32prov/win32-process) and [Stop-Process](https://learn.microsoft.com/powershell/module/microsoft.powershell.management/stop-process?view=powershell-5.1) — Windows exposes `ExecutablePath` and `CreationDate`, while termination can require permissions and is asynchronous.
 - [Microsoft: Get-VpnConnection](https://learn.microsoft.com/en-us/powershell/module/vpnclient/get-vpnconnection?view=windowsserver2025-ps) and [Get-NetAdapter](https://learn.microsoft.com/en-us/powershell/module/netadapter/get-netadapter?view=windowsserver2025-ps) — cmdlet availability/output are platform-dependent and can fail.
+- [Microsoft: Get-NetRoute](https://learn.microsoft.com/powershell/module/nettcpip/get-netroute?view=windowsserver2019-ps) and [Get-NetIPInterface](https://learn.microsoft.com/powershell/module/nettcpip/get-netipinterface?view=windowsserver2019-ps) — Windows route preference includes route and interface metrics; IPv4 and IPv6 interfaces are distinct.
 - [GNU Bash `SECONDS`](https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html) — Bash 3.2 fallback timing is system-clock-derived; a backwards observation is rejected as stale. macOS prefers the locally available `Time::HiRes` monotonic clock when present.
 - [Microsoft `Stopwatch`](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.stopwatch.gettimestamp) — Windows uses elapsed stopwatch time for observation freshness and terminal refresh deadlines rather than `Get-Date` wall-clock deadlines.
 - [Microsoft `Stop-Job`](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/stop-job?view=powershell-5.1) and [Remove-Job](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/remove-job?view=powershell-5.1) — future Windows diagnostic workers must be stopped and removed. Phase 03 starts no jobs; its scheduler is only a tested state contract.

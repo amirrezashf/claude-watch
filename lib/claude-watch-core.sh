@@ -36,6 +36,94 @@ claude_watch_parse_routed_tunnels() {
     ' | sort -u | paste -sd ',' - | sed 's/,/, /g'
 }
 
+# Route parsing is deliberately narrow: it consumes the stable tabular fields
+# emitted by macOS netstat and never infers a tunnel from a service name.
+# Output records are destination|interface, one per route.
+claude_watch_parse_route_interfaces() {
+    awk '
+        /^Destination/ {
+            for (i = 1; i <= NF; i++) if ($i == "Netif") interface_column = i
+            next
+        }
+        interface_column && NF >= interface_column &&
+        $1 !~ /^(Destination|Internet|Internet6|Routing)$/ &&
+        $interface_column ~ /^[A-Za-z][A-Za-z0-9._-]*$/ {
+            print $1 "|" $interface_column
+        }
+    '
+}
+
+claude_watch_route_interface_for_destination() {
+    local destination="$1"
+    awk -F '|' -v destination="$destination" '$1 == destination { print $2 }' | sort -u
+}
+
+claude_watch_route_coverage_for_interface() {
+    # Arguments: parsed destination|interface records, address family, interface.
+    # IPv4 supports a default route or OpenVPN's two split-default routes.
+    # IPv6 intentionally has no split-default equivalence here.
+    local records="$1"
+    local family="$2"
+    local interface="$3"
+    local default_interfaces split_low split_high
+
+    default_interfaces=$(printf '%s\n' "$records" | claude_watch_route_interface_for_destination default)
+    if printf '%s\n' "$default_interfaces" | grep -F -x -- "$interface" >/dev/null 2>&1; then
+        printf 'default'
+        return 0
+    fi
+
+    if [[ "$family" == ipv4 ]]; then
+        split_low=$(printf '%s\n' "$records" | claude_watch_route_interface_for_destination 0/1)
+        split_high=$(printf '%s\n' "$records" | claude_watch_route_interface_for_destination 128/1)
+        if printf '%s\n' "$split_low" | grep -F -x -- "$interface" >/dev/null 2>&1 &&
+           printf '%s\n' "$split_high" | grep -F -x -- "$interface" >/dev/null 2>&1; then
+            printf 'split-default'
+            return 0
+        fi
+    fi
+
+    if [[ -n "$default_interfaces" ]]; then
+        printf 'physical-fallback'
+    else
+        printf 'missing'
+    fi
+}
+
+claude_watch_select_vpn_interface() {
+    # The explicit selection is the only supported way to disambiguate more
+    # than one plausible tunnel.  Names are candidates, never proof.
+    local candidates="$1"
+    local selected="$2"
+    local normalized
+
+    normalized=$(printf '%s\n' "$candidates" | awk 'NF && /^[A-Za-z][A-Za-z0-9._-]*$/ { print }' | sort -u)
+    if [[ -n "$selected" ]]; then
+        if printf '%s\n' "$normalized" | grep -F -x -- "$selected" >/dev/null 2>&1; then
+            printf '%s' "$selected"
+            return 0
+        fi
+        return 1
+    fi
+    [[ "$(printf '%s\n' "$normalized" | awk 'NF { count++ } END { print count + 0 }')" == 1 ]] || return 1
+    printf '%s\n' "$normalized"
+}
+
+claude_watch_interface_is_operational() {
+    # An UP tunnel without an assigned address is retained as a candidate but
+    # cannot verify routing.  Link-local IPv6 alone is insufficient.
+    awk '
+        /flags=.*<[^>]*UP/ { up = 1 }
+        /^\t?inet[[:space:]]+[0-9]/ { address = 1 }
+        /^\t?inet6[[:space:]]+/ && $2 !~ /^fe80:/ { address = 1 }
+        END { exit !(up && address) }
+    '
+}
+
+claude_watch_parse_route_get_interface() {
+    sed -nE 's/^[[:space:]]*interface: ([A-Za-z][A-Za-z0-9._-]*)$/\1/p' | head -n 1
+}
+
 claude_watch_target_timezone_for_state() {
     local required_timezone="$1"
     local home_timezone="$2"
@@ -251,8 +339,10 @@ claude_watch_network_effective_status() {
     printf '%s' "$status"
 }
 
-# The Phase 03 policy is deliberately fail-closed only for the existing local
-# process-stop behavior.  It does not claim or perform network enforcement.
+# The Phase 04 policy remains fail-closed only for the existing local
+# process-stop behavior.  A profile, adapter, or interface candidate can never
+# authorize Claude: only fresh route-verified evidence can.  It does not claim
+# or perform network enforcement.
 claude_watch_network_policy_evaluate() {
     local vpn_observation="$1"
     local now="$2"
@@ -261,8 +351,8 @@ claude_watch_network_policy_evaluate() {
 
     vpn_status=$(claude_watch_network_effective_status "$vpn_observation" "$now" "$generation") || return 1
     case "$vpn_status" in
-        CANDIDATE) printf 'allow-process|legacy-vpn-candidate' ;;
         VERIFIED) printf 'allow-process|verified-vpn' ;;
+        CANDIDATE) printf 'stop-process|vpn-candidate-unverified' ;;
         ABSENT) printf 'stop-process|legacy-vpn-absent' ;;
         ERROR) printf 'stop-process|legacy-vpn-error' ;;
         STALE) printf 'stop-process|legacy-vpn-stale' ;;
@@ -278,7 +368,7 @@ claude_watch_network_is_positive_vpn() {
     local status
 
     status=$(claude_watch_network_effective_status "$vpn_observation" "$now" "$generation") || return 1
-    [[ "$status" == CANDIDATE || "$status" == VERIFIED ]]
+    [[ "$status" == VERIFIED ]]
 }
 
 # Diagnostic scheduling is a deterministic state machine.  Phase 03 does not

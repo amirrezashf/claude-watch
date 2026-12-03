@@ -13,6 +13,10 @@ REFRESH_SECONDS=${CLAUDE_WATCH_REFRESH_SECONDS:-2}
 NETWORK_OBSERVATION_FRESH_MS=${CLAUDE_WATCH_OBSERVATION_FRESH_MS:-5000}
 NETWORK_DIAGNOSTIC_INTERVAL_MS=${CLAUDE_WATCH_DIAGNOSTIC_INTERVAL_MS:-30000}
 NETWORK_DIAGNOSTIC_TIMEOUT_MS=${CLAUDE_WATCH_DIAGNOSTIC_TIMEOUT_MS:-2000}
+VPN_INTERFACE=${CLAUDE_WATCH_VPN_INTERFACE:-}
+IPV6_POLICY=${CLAUDE_WATCH_IPV6_POLICY:-required}
+ROUTE_DESTINATIONS_IPV4=${CLAUDE_WATCH_ROUTE_DESTINATIONS_IPV4:-'1.1.1.1,8.8.8.8'}
+ROUTE_DESTINATIONS_IPV6=${CLAUDE_WATCH_ROUTE_DESTINATIONS_IPV6:-'2606:4700:4700::1111,2001:4860:4860::8888'}
 REQUIRED_TIMEZONE='America/New_York'
 HOME_TIMEZONE='Asia/Tehran'
 VPN_DISCONNECT_CONFIRMATIONS=3
@@ -42,6 +46,7 @@ claude_watch_validate_configuration() {
     claude_watch_network_nonnegative_integer "$NETWORK_OBSERVATION_FRESH_MS" && (( NETWORK_OBSERVATION_FRESH_MS > 0 )) || return 1
     claude_watch_network_nonnegative_integer "$NETWORK_DIAGNOSTIC_INTERVAL_MS" && (( NETWORK_DIAGNOSTIC_INTERVAL_MS > 0 )) || return 1
     claude_watch_network_nonnegative_integer "$NETWORK_DIAGNOSTIC_TIMEOUT_MS" && (( NETWORK_DIAGNOSTIC_TIMEOUT_MS > 0 )) || return 1
+    [[ "$IPV6_POLICY" == required || "$IPV6_POLICY" == disabled ]] || return 1
 }
 
 claude_watch_now_milliseconds() {
@@ -286,86 +291,167 @@ EOF
     [[ "$failed_count" -eq 0 && "$remaining_count" -eq 0 ]]
 }
 
+claude_watch_macos_route_get() {
+    local family="$1"
+    local destination="$2"
+    if [[ "$family" == ipv4 ]]; then
+        route -n get -inet "$destination" 2>&1
+    else
+        route -n get -inet6 "$destination" 2>&1
+    fi
+}
+
+claude_watch_macos_interface_output() {
+    ifconfig "$1" 2>&1
+}
+
+claude_watch_set_vpn_observation() {
+    # Preserve sibling routing evidence in the current shell.  Command
+    # substitution would run the collector in a subshell and silently discard
+    # that evidence, so callers consume this explicit state assignment.
+    CLAUDE_WATCH_VPN_OBSERVATION=$(claude_watch_network_observation_create vpn "$1" "$2" "$3" "$4" "$NETWORK_OBSERVATION_FRESH_MS" "$5")
+}
+
+claude_watch_set_routing_observation() {
+    CLAUDE_WATCH_ROUTING_OBSERVATION=$(claude_watch_network_observation_create routing "$1" "$2" "$3" "$4" "$NETWORK_OBSERVATION_FRESH_MS" "$5")
+}
+
+claude_watch_verify_policy_destinations() {
+    local family="$1"
+    local destinations="$2"
+    local interface="$3"
+    local destination output routed_interface
+
+    printf '%s' "$destinations" | tr ',' '\n' | while IFS= read -r destination; do
+        [[ "$destination" =~ ^[0-9A-Fa-f:.]+$ ]] || exit 1
+        output=$(claude_watch_macos_route_get "$family" "$destination") || exit 1
+        routed_interface=$(printf '%s\n' "$output" | claude_watch_parse_route_get_interface)
+        [[ "$routed_interface" == "$interface" ]] || exit 1
+    done
+}
+
 claude_watch_collect_vpn_observation() {
     local now="$1"
     local generation="$2"
-    local output connected_service nwi_interfaces routed_tunnels
-    local command_failed=false
+    local profile_output nwi_output route4_output route6_output interface_output
+    local connected_service nwi_interfaces route4_records route6_records route_candidates
+    local selected_interface ipv4_coverage ipv6_coverage profile_candidate=false
 
     CLAUDE_WATCH_VPN_DIAGNOSTIC=''
     CLAUDE_WATCH_VPN_MESSAGE=''
+    claude_watch_set_routing_observation UNKNOWN routing route-collection-pending "$now" "$generation"
 
-    if output=$(scutil --nc list 2>&1); then
-        connected_service=$(printf '%s\n' "$output" | claude_watch_parse_connected_services)
+    # Connected profiles and tunnel-shaped names are candidates only.  macOS
+    # does not expose a documented stable profile-to-utun identifier here, so
+    # route/interface identity is the evidence boundary.
+    if profile_output=$(scutil --nc list 2>&1); then
+        connected_service=$(printf '%s\n' "$profile_output" | claude_watch_parse_connected_services)
         if [[ -n "$connected_service" ]]; then
-            CLAUDE_WATCH_VPN_MESSAGE='legacy service signal'
-            claude_watch_network_observation_create vpn CANDIDATE scutil-nc legacy-service-connected \
-                "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation"
-            return 0
+            profile_candidate=true
         fi
     else
-        command_failed=true
         CLAUDE_WATCH_VPN_DIAGNOSTIC='scutil-nc-command-failed'
     fi
 
-    if output=$(scutil --nwi 2>&1); then
-        nwi_interfaces=$(printf '%s\n' "$output" | claude_watch_parse_nwi_tunnels)
-        if [[ -n "$nwi_interfaces" ]]; then
-            CLAUDE_WATCH_VPN_MESSAGE='legacy tunnel-interface signal'
-            claude_watch_network_observation_create vpn CANDIDATE scutil-nwi legacy-interface-present \
-                "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation"
+    nwi_output=$(scutil --nwi 2>&1) || {
+        claude_watch_set_vpn_observation ERROR scutil-nwi interface-evidence-unavailable "$now" "$generation"
+        return 0
+    }
+    route4_output=$(netstat -rn -f inet 2>&1) || {
+        claude_watch_set_vpn_observation ERROR netstat ipv4-route-evidence-unavailable "$now" "$generation"
+        claude_watch_set_routing_observation ERROR netstat ipv4-route-evidence-unavailable "$now" "$generation"
+        return 0
+    }
+    route6_output=$(netstat -rn -f inet6 2>&1) || {
+        if [[ "$IPV6_POLICY" != disabled ]]; then
+            claude_watch_set_vpn_observation ERROR netstat ipv6-route-evidence-unavailable "$now" "$generation"
+            claude_watch_set_routing_observation ERROR netstat ipv6-route-evidence-unavailable "$now" "$generation"
             return 0
         fi
-    else
-        command_failed=true
-        CLAUDE_WATCH_VPN_DIAGNOSTIC="${CLAUDE_WATCH_VPN_DIAGNOSTIC:+$CLAUDE_WATCH_VPN_DIAGNOSTIC,}scutil-nwi-command-failed"
-    fi
+        route6_output=''
+    }
 
-    # OpenVPN clients may keep the normal default route while using two
-    # half-default routes.  This remains a candidate signal, not verification.
-    if output=$(netstat -rn -f inet 2>&1); then
-        routed_tunnels=$(printf '%s\n' "$output" | claude_watch_parse_routed_tunnels)
-        if [[ -n "$routed_tunnels" ]]; then
-            CLAUDE_WATCH_VPN_MESSAGE='legacy routed-tunnel signal'
-            claude_watch_network_observation_create vpn CANDIDATE netstat legacy-route-present \
-                "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation"
-            return 0
+    nwi_interfaces=$(printf '%s\n' "$nwi_output" | claude_watch_parse_nwi_tunnels | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    route4_records=$(printf '%s\n' "$route4_output" | claude_watch_parse_route_interfaces)
+    route6_records=$(printf '%s\n' "$route6_output" | claude_watch_parse_route_interfaces)
+    route_candidates=$(printf '%s\n%s\n' "$route4_records" "$route6_records" | awk -F '|' '$2 ~ /^(utun|tun|tap|ppp|ipsec)[0-9._-]*$/ { print $2 }')
+    if ! selected_interface=$(claude_watch_select_vpn_interface "$(printf '%s\n%s\n' "$nwi_interfaces" "$route_candidates")" "$VPN_INTERFACE"); then
+        if [[ -n "$VPN_INTERFACE" ]]; then
+            claude_watch_set_vpn_observation UNKNOWN routing explicit-interface-not-candidate "$now" "$generation"
+            claude_watch_set_routing_observation UNKNOWN routing explicit-interface-not-candidate "$now" "$generation"
+        elif [[ -n "$nwi_interfaces$route_candidates" ]]; then
+            claude_watch_set_vpn_observation UNKNOWN routing ambiguous-tunnel-identity "$now" "$generation"
+            claude_watch_set_routing_observation UNKNOWN routing ambiguous-tunnel-identity "$now" "$generation"
+        elif [[ "$profile_candidate" == true ]]; then
+            claude_watch_set_vpn_observation CANDIDATE scutil-nc profile-not-route-correlated "$now" "$generation"
+            claude_watch_set_routing_observation UNKNOWN routing no-tunnel-interface "$now" "$generation"
+        else
+            claude_watch_set_vpn_observation ABSENT routing no-vpn-candidate "$now" "$generation"
+            claude_watch_set_routing_observation ABSENT routing no-tunnel-interface "$now" "$generation"
         fi
-    else
-        command_failed=true
-        CLAUDE_WATCH_VPN_DIAGNOSTIC="${CLAUDE_WATCH_VPN_DIAGNOSTIC:+$CLAUDE_WATCH_VPN_DIAGNOSTIC,}netstat-command-failed"
+        return 0
     fi
 
-    if [[ "$command_failed" == true ]]; then
-        claude_watch_network_observation_create vpn ERROR legacy-vpn legacy-command-failed \
-            "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation"
-    else
-        claude_watch_network_observation_create vpn ABSENT legacy-vpn legacy-no-candidate \
-            "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation"
+    interface_output=$(claude_watch_macos_interface_output "$selected_interface") || {
+        claude_watch_set_vpn_observation UNKNOWN ifconfig interface-state-unavailable "$now" "$generation"
+        claude_watch_set_routing_observation UNKNOWN routing interface-state-unavailable "$now" "$generation"
+        return 0
+    }
+    if ! printf '%s\n' "$interface_output" | claude_watch_interface_is_operational; then
+        claude_watch_set_vpn_observation CANDIDATE ifconfig interface-not-operational "$now" "$generation"
+        claude_watch_set_routing_observation UNKNOWN routing interface-not-operational "$now" "$generation"
+        return 0
     fi
+
+    ipv4_coverage=$(claude_watch_route_coverage_for_interface "$route4_records" ipv4 "$selected_interface")
+    ipv6_coverage=$(claude_watch_route_coverage_for_interface "$route6_records" ipv6 "$selected_interface")
+    claude_watch_set_routing_observation CANDIDATE netstat route-coverage-pending "$now" "$generation"
+    if [[ "$ipv4_coverage" == missing || "$ipv4_coverage" == physical-fallback ]]; then
+        claude_watch_set_vpn_observation CANDIDATE netstat ipv4-route-not-tunnel "$now" "$generation"
+        claude_watch_set_routing_observation CANDIDATE netstat ipv4-route-not-tunnel "$now" "$generation"
+        return 0
+    fi
+    if [[ "$IPV6_POLICY" == required && "$ipv6_coverage" != default ]]; then
+        claude_watch_set_vpn_observation CANDIDATE netstat ipv6-route-not-tunnel "$now" "$generation"
+        claude_watch_set_routing_observation CANDIDATE netstat ipv6-route-not-tunnel "$now" "$generation"
+        return 0
+    fi
+
+    # Destination lookups detect table selection that conflicts with the
+    # summary routes. They are read-only samples, not proof of all traffic.
+    if ! claude_watch_verify_policy_destinations ipv4 "$ROUTE_DESTINATIONS_IPV4" "$selected_interface" ||
+       [[ "$IPV6_POLICY" == required ]] && ! claude_watch_verify_policy_destinations ipv6 "$ROUTE_DESTINATIONS_IPV6" "$selected_interface"; then
+        claude_watch_set_vpn_observation UNKNOWN route-get destination-policy-not-tunnel "$now" "$generation"
+        claude_watch_set_routing_observation UNKNOWN route-get destination-policy-not-tunnel "$now" "$generation"
+        return 0
+    fi
+
+    CLAUDE_WATCH_VPN_MESSAGE="route-verified $selected_interface (IPv4 $ipv4_coverage; IPv6 ${IPV6_POLICY})"
+    claude_watch_set_routing_observation VERIFIED netstat route-correlated "$now" "$generation"
+    claude_watch_set_vpn_observation VERIFIED routing route-interface-correlated "$now" "$generation"
 }
 
 claude_watch_collect_network_state() {
     local now="$1"
     local generation="$2"
 
-    CLAUDE_WATCH_VPN_OBSERVATION=$(claude_watch_collect_vpn_observation "$now" "$generation") || return 1
+    claude_watch_collect_vpn_observation "$now" "$generation" || return 1
     CLAUDE_WATCH_INTERNET_OBSERVATION=$(claude_watch_network_observation_create internet NOT_IMPLEMENTED phase-05 deferred-phase-05 "$now" 0 "$generation") || return 1
     CLAUDE_WATCH_DNS_OBSERVATION=$(claude_watch_network_observation_create dns NOT_IMPLEMENTED phase-09 deferred-phase-09 "$now" 0 "$generation") || return 1
-    CLAUDE_WATCH_ROUTING_OBSERVATION=$(claude_watch_network_observation_create routing NOT_IMPLEMENTED phase-04 deferred-phase-04 "$now" 0 "$generation") || return 1
+    [[ -n "${CLAUDE_WATCH_ROUTING_OBSERVATION:-}" ]] || CLAUDE_WATCH_ROUTING_OBSERVATION=$(claude_watch_network_observation_create routing UNKNOWN phase-04 routing-observation-unavailable "$now" 0 "$generation")
     CLAUDE_WATCH_PROTECTION_OBSERVATION=$(claude_watch_network_observation_create protection NOT_IMPLEMENTED phase-07 deferred-phase-07 "$now" 0 "$generation") || return 1
     CLAUDE_WATCH_QUALITY_OBSERVATION=$(claude_watch_network_observation_create quality NOT_IMPLEMENTED phase-11 deferred-phase-11 "$now" 0 "$generation") || return 1
 }
 
-# Compatibility shim for callers that still expect a legacy positive/negative
-# result.  The monitor itself consumes the structured observation and policy.
+# Compatibility shim for callers that still expect a positive/negative result.
+# It returns success only for Phase 04 route-verified evidence.
 vpn_status() {
     local now generation
     now=$(claude_watch_now_milliseconds) || return 1
     generation=${CLAUDE_WATCH_NETWORK_GENERATION:-0}
     claude_watch_collect_vpn_observation "$now" "$generation" || return 1
     if claude_watch_network_is_positive_vpn "$CLAUDE_WATCH_VPN_OBSERVATION" "$now" "$generation"; then
-        printf '%s' "${CLAUDE_WATCH_VPN_MESSAGE:-legacy VPN candidate}"
+        printf '%s' "${CLAUDE_WATCH_VPN_MESSAGE:-route-verified VPN}"
         return 0
     fi
     return 1
@@ -484,10 +570,10 @@ request_timezone_action() {
 invoke_self_test() {
     local observation schedule
 
-    observation=$(claude_watch_network_observation_create vpn CANDIDATE self-test legacy-service-connected 100 50 1) || return 1
-    [[ "$(claude_watch_network_effective_status "$observation" 120 1)" == CANDIDATE ]] || return 1
+    observation=$(claude_watch_network_observation_create vpn VERIFIED self-test route-interface-correlated 100 50 1) || return 1
+    [[ "$(claude_watch_network_effective_status "$observation" 120 1)" == VERIFIED ]] || return 1
     [[ "$(claude_watch_network_effective_status "$observation" 151 1)" == STALE ]] || return 1
-    [[ "$(claude_watch_network_policy_evaluate "$observation" 120 1)" == 'allow-process|legacy-vpn-candidate' ]] || return 1
+    [[ "$(claude_watch_network_policy_evaluate "$observation" 120 1)" == 'allow-process|verified-vpn' ]] || return 1
     schedule=$(claude_watch_diagnostic_schedule_new)
     schedule=$(claude_watch_diagnostic_schedule_start "$schedule" 100 1 50) || return 1
     claude_watch_diagnostic_schedule_complete "$schedule" 151 1 50 >/dev/null 2>&1 && return 1
@@ -593,7 +679,7 @@ while true; do
     if claude_watch_network_is_positive_vpn "$CLAUDE_WATCH_VPN_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"; then
         raw_vpn_connected=true
         vpn_connected=true
-        vpn=${CLAUDE_WATCH_VPN_MESSAGE:-legacy VPN candidate}
+        vpn=${CLAUDE_WATCH_VPN_MESSAGE:-route-verified VPN}
     fi
     update_vpn_state "$raw_vpn_connected"
 
@@ -621,12 +707,12 @@ while true; do
         timezone_change_failed=false
     fi
 
-    # Only a fresh positive legacy signal permits the existing process policy;
-    # unknown, stale, absent, and failed collection all remain fail-closed.
+    # Only fresh route-verified evidence permits the existing process policy;
+    # candidates, unknown, stale, absent, and failures all remain fail-closed.
     if [[ -n "$pids" && "${network_policy%%|*}" == stop-process ]]; then
         kill_claude
         auto_killed=true
-        auto_kill_reason="legacy VPN evidence is not positive (${network_policy#*|}; $CLAUDE_WATCH_TERMINATION_SUMMARY)"
+        auto_kill_reason="VPN routing is not verified (${network_policy#*|}; $CLAUDE_WATCH_TERMINATION_SUMMARY)"
         last_termination_summary="$CLAUDE_WATCH_TERMINATION_SUMMARY"
         refresh_claude_processes
     fi
@@ -722,15 +808,15 @@ while true; do
 
     printf '\033[2K\n'
     if [[ "$raw_vpn_connected" == true ]]; then
-        printf '\033[2K%b\n' "${YELLOW}${BOLD}VPN: Legacy candidate (${vpn}) — not verified; no network enforcement${RESET}"
+        printf '\033[2K%b\n' "${YELLOW}${BOLD}VPN: Route verified (${vpn}) — no internet, traffic, leak, or enforcement claim${RESET}"
     elif [[ "$vpn_effective_status" == ERROR ]]; then
-        printf '\033[2K%b\n' "${RED}${BOLD}VPN: Legacy detection error — Claude process stop is armed; no network enforcement${RESET}"
+        printf '\033[2K%b\n' "${RED}${BOLD}VPN: Evidence collection error — Claude process stop is armed; no network enforcement${RESET}"
     elif [[ "$vpn_effective_status" == STALE ]]; then
         printf '\033[2K%b\n' "${RED}${BOLD}VPN: Stale observation — Claude process stop is armed; no network enforcement${RESET}"
     elif [[ "$vpn_state" != 'disconnected' ]]; then
         printf '\033[2K%b\n' "${YELLOW}${BOLD}VPN: Rechecking (${vpn_misses}/${VPN_DISCONNECT_CONFIRMATIONS}) — Claude blocked; time zone unchanged${RESET}"
     else
-        printf '\033[2K%b\n' "${RED}${BOLD}VPN: Not connected — Claude auto-kill is armed${RESET}"
+        printf '\033[2K%b\n' "${RED}${BOLD}VPN: Routing not verified — Claude auto-kill is armed${RESET}"
     fi
 
     if [[ "$timezone_enforcement" == false ]]; then
@@ -752,17 +838,17 @@ while true; do
     elif [[ "$vpn_connected" == true && "$timezone_enforcement" == true && "$iran_hold" == true && "$timezone_synced" == true && -z "$pids" ]]; then
         printf '\033[2K%b\n' "${YELLOW}${BOLD}STANDBY: Iran time is restored. Press [t] to prepare New York before opening Claude.${RESET}"
     elif [[ "$vpn_connected" == true && "$timezone_enforcement" == false ]]; then
-        printf '\033[2K%b\n' "${YELLOW}${BOLD}READY: Legacy VPN candidate detected. Time-zone protection is disabled; tunnel connectivity is not verified.${RESET}"
+        printf '\033[2K%b\n' "${YELLOW}${BOLD}READY: VPN routing is verified. Internet and application traffic are not verified.${RESET}"
     elif [[ "$vpn_connected" == true && "$timezone_ready" == true ]]; then
         if [[ "$timezone_changed_to" == "$REQUIRED_TIMEZONE" ]]; then
             printf '\033[2K%b\n' "${GREEN}${BOLD}READY: Time zone changed to New York. You can open Claude now.${RESET}"
         else
-            printf '\033[2K%b\n' "${YELLOW}${BOLD}READY: Legacy VPN candidate and New York time zone observed. Tunnel connectivity is not verified.${RESET}"
+            printf '\033[2K%b\n' "${YELLOW}${BOLD}READY: VPN routing and New York time zone observed. Internet and application traffic are not verified.${RESET}"
         fi
     elif [[ "$vpn_connected" == false && "$timezone_enforcement" == false ]]; then
-        printf '\033[2K%b\n' "${RED}${BOLD}PROCESS POLICY: Legacy VPN evidence is not positive. Claude is stopped; network traffic is not blocked.${RESET}"
+        printf '\033[2K%b\n' "${RED}${BOLD}PROCESS POLICY: VPN routing is not verified. Claude is stopped; network traffic is not blocked.${RESET}"
     elif [[ "$vpn_connected" == false && "$timezone_synced" == true ]]; then
-        printf '\033[2K%b\n' "${RED}${BOLD}PROCESS POLICY: Tehran time is restored; Claude is stopped until a legacy VPN candidate appears.${RESET}"
+        printf '\033[2K%b\n' "${RED}${BOLD}PROCESS POLICY: Tehran time is restored; Claude is stopped until VPN routing is verified.${RESET}"
     else
         printf '\033[2K\n'
     fi

@@ -1,0 +1,5 @@
+Routing tables
+
+Internet6:
+Destination                             Gateway                         Flags         Netif Expire
+default                                 fe80::1%utun3                  UGSc          utun3

@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased — Phase 03
+## Unreleased — Phase 04
+
+- Replaced the positive legacy VPN policy with route/interface/address-correlated `VERIFIED` evidence; profiles, interface names, adapters, and incomplete routes remain fail-closed candidates.
+- Added independent IPv4 default/split-default and IPv6 default-route analysis, explicit multiple-tunnel selection, macOS destination route lookups, Windows interface-index/metric evaluation, and deterministic fixtures for verified, ambiguous, and incomplete coverage.
+- Documented the strict boundaries: route evidence does not prove internet health, application traffic, leaks, public IP, or a kill switch. Windows implementation fixtures remain NOT RUN in the current authorized scope.
+
+## Phase 03
 
 - Replaced collapsed VPN status consumption with a cross-platform structured observation contract for VPN, internet, DNS, routing, protection, and quality. Each observation carries status, source, reason code, elapsed observation time, freshness, and generation.
 - Reclassified interface/profile/route detection as a legacy `CANDIDATE`, not verified tunnel connectivity. Unknown, stale, absent, and failed evidence preserve the identity-guarded Claude process-stop policy without claiming network blocking or protection.

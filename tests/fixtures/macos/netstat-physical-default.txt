@@ -1,0 +1,6 @@
+Routing tables
+
+Internet:
+Destination        Gateway            Flags        Netif Expire
+default            192.168.1.1        UGSc         en0
+0/1                10.0.0.1           UGSc         utun3
