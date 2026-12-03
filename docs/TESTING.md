@@ -29,4 +29,4 @@ No third-party test framework is a runtime dependency. Pester and PSScriptAnalyz
 
 ## CI
 
-The single `Compatibility` workflow has explicit `contents: read` permission and a five-minute job limit. The macOS job is pinned to `macos-13` to exercise the system Bash 3.2 line and runs syntax, fixtures, and self-test. Windows fixture tests remain in the repository but are intentionally not scheduled. Runner availability and results must be checked from an actual workflow run.
+The single `Compatibility` workflow has explicit `contents: read` permission and a five-minute job limit. The macOS job uses `macos-latest`, reports the system `/bin/bash` version, and runs syntax, fixtures, and self-test. Windows fixture tests remain in the repository but are intentionally not scheduled. Runner availability and results must be checked from an actual workflow run.
