@@ -28,11 +28,11 @@ This flow is polling-based. It has no event-driven network invalidation, firewal
 
 Each observation has seven fields: `kind`, `status`, `source`, `reason-code`, monotonic observation time, validity window, and network generation. Command output and exception text are diagnostic data and are not placed in terminal messages or treated as evidence.
 
-`kind` is one of `vpn`, `internet`, `dns`, `routing`, `protection`, or `quality`. `status` is one of `UNKNOWN`, `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `STALE`, or `NOT_IMPLEMENTED`.
+`kind` is one of `vpn`, `internet`, `dns`, `routing`, `protection`, or `quality`. `status` is one of `UNKNOWN`, `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `STALE`, `NOT_IMPLEMENTED`, or `UNAVAILABLE`.
 
 - `CANDIDATE` is a positive profile/interface/adapter signal but is never authorization. Phase 04 emits `VERIFIED` only for route/interface/address-correlated evidence.
 - `ABSENT` means every attempted source completed and produced no candidate. `ERROR` means required evidence failed; `UNKNOWN` means it was ambiguous, inaccessible, or insufficient. An invalid, expired, future-dated, or generation-mismatched record reduces to `STALE`.
-- `routing` is implemented in Phase 04. On macOS, Phase 05 owns `internet`, `dns`, and `quality`; they start `UNKNOWN`, remain separate from VPN state, and become fresh only from route-gated evidence. `protection` remains `NOT_IMPLEMENTED`.
+- `routing` is implemented in Phase 04. On macOS, Phase 05 owns `internet`, `dns`, and `quality`; they start `UNKNOWN`, remain separate from VPN state, and become fresh only from route-gated evidence. `UNAVAILABLE` means the project has no validated native enforcement adapter for the platform; it cannot be confused with `ENFORCED` or route evidence.
 
 ## Connectivity diagnostics (Phase 05)
 
@@ -40,7 +40,7 @@ The worker first rejects unsafe/unknown routing and proxy-configured environment
 
 `INTERNET_UNAVAILABLE` needs two independent IP/TCP failures corroborated by two system-DNS failures. A DNS failure with IP reachability, one endpoint failure, a TLS failure, an HTTP captive-portal-like response, proxy configuration, missing tools, timeout, IPv4/IPv6 asymmetry, or contradictory successes is rendered as its own reason code or `UNKNOWN`/`CANDIDATE`; it is not called a VPN disconnect. ICMP is not used as decisive evidence. The worker makes no route, DNS, VPN, proxy, firewall, or system configuration change.
 
-The policy evaluator is deterministic: only a fresh `VERIFIED` VPN observation returns `AllowProcess`; `CANDIDATE`, `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, and `NOT_IMPLEMENTED` return `StopProcess`. `StopProcess` invokes the existing identity-guarded Claude termination path only. It neither changes routes nor blocks network traffic.
+The policy evaluator is deterministic: only a fresh `VERIFIED` VPN observation returns `AllowProcess`; `CANDIDATE`, `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, `NOT_IMPLEMENTED`, and `UNAVAILABLE` return `StopProcess`. `StopProcess` invokes the existing identity-guarded Claude termination path only. It neither changes routes nor blocks network traffic.
 
 The time-zone transition keeps the existing confirmation/grace behavior, but it consumes only fresh verified route evidence. A candidate is never rendered as a verified VPN, protected network, or network-level block.
 
@@ -66,9 +66,18 @@ The Finder launcher is outside the monitor trust boundary: it may retrieve Git c
 
 ## Enforcement feasibility (Phase 06)
 
-There is still no network enforcement component. `protection` remains
-`NOT_IMPLEMENTED`; no observed VPN/routing status, process stop, installed
-third-party extension, or firewall configuration is represented as protection.
+There is still no network enforcement component. Phase 07 reports
+`protection = UNAVAILABLE` with a platform-specific adapter-absence reason;
+no observed VPN/routing status, process stop, installed third-party extension,
+or firewall configuration is represented as protection.
+
+Phase 07 also supplies a Bash 3.2-compatible pure policy-preparation contract
+for a future macOS adapter. It serializes a policy only when the caller supplies
+a verified identity, tunnel, IPv4/IPv6 coverage, TCP/UDP coverage, attributable
+delegated-flow state, a current generation, revision, and 128-bit nonce. Every
+other input returns a conservative rejection code. Its adapter state machine is
+deterministic test scaffolding only; the monitor does not call it, and no code
+path may report `ENFORCED` without native installation and object verification.
 
 Phase 06 records the proposed adapter boundary in
 [ADR-006](ADR-006-network-enforcement.md). It keeps the Bash and PowerShell

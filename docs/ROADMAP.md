@@ -23,7 +23,7 @@ Reviewed 2026-12-03: fork `70b75fce94bd1f3523403db020820510e54b597e`; upstream `
 | 04 | VPN and routing verification | Complete implementation: route/interface/address correlation, IPv4/IPv6 coverage, explicit multiple-tunnel selection, conservative policy, and deterministic macOS fixtures; Windows implementation/fixtures are NOT RUN under the current scope |
 | 05 | Bounded connectivity diagnostics | Partial: macOS implementation and deterministic classifier coverage are present; Windows implementation and validation remain outside the authorized scope |
 | 06 | Enforcement feasibility and validation plan | Complete as a design decision: macOS is blocked pending product-owned Network Extension entitlement/deployment and traffic proof; Windows WFP is conditional but Phase 07 is blocked pending authorized Windows validation. No live enforcement was installed. See [ADR-006](ADR-006-network-enforcement.md). |
-| 07 | Application-level kill switch | Not started |
+| 07 | Application-level kill switch | Cancelled for native delivery in the current scope: terminal reports explicit adapter unavailability and deterministic policy/preflight preparation remains. No live enforcement is implemented or planned. |
 | 08 | Privacy-conscious public IPv4/IPv6 monitoring | Not started |
 | 09 | DNS leak and application traffic verification | Not started |
 | 10 | Network lifecycle and sleep/wake management | Not started |

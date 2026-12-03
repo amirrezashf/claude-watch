@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased — Phase 07 (blocked enforcement implementation)
+
+- Recorded the owner decision to cancel native macOS delivery for the current
+  scope. No entitlement, signing, System Extension, prototype, live policy, or
+  packet-capture enforcement test will be pursued unless that scope is reopened.
+- Added deterministic, Bash 3.2-compatible policy serialization and adapter
+  lifecycle modeling. It rejects incomplete identity, tunnel, IPv4/IPv6,
+  TCP/UDP, delegation, nonce, revision, and generation evidence; it is not a
+  native adapter and cannot install or report real enforcement.
+- Added a read-only macOS enforcement preflight, deterministic fixture test,
+  entitlement example, and readiness record. The preflight can identify missing
+  local prerequisites but never reports traffic enforcement as ready.
+- Added the `UNAVAILABLE` protection observation and terminal rendering so
+  route verification and process termination cannot be mistaken for an
+  application-level kill switch. macOS reports the missing product-owned
+  Network Extension adapter; Windows reports the missing validated WFP adapter.
+- Added deterministic Bash and retained PowerShell fixture/self-test coverage
+  for the explicit unavailable state. No firewall, PF, Network Extension, WFP
+  policy, privileged service, driver, or network configuration is touched.
+- Recorded macOS and Windows traffic-level validation as BLOCKED rather than
+  claiming enforcement from mocks, route inspection, or adapter design.
+
 ## Unreleased — Phase 06 (feasibility and design only)
 
 - Added ADR-006 with an explicit network-enforcement threat model, lifecycle

@@ -179,7 +179,7 @@ function New-NetworkObservation {
         [string]$Kind,
 
         [Parameter(Mandatory = $true)]
-        [ValidateSet('UNKNOWN', 'CANDIDATE', 'VERIFIED', 'ABSENT', 'ERROR', 'STALE', 'NOT_IMPLEMENTED')]
+        [ValidateSet('UNKNOWN', 'CANDIDATE', 'VERIFIED', 'ABSENT', 'ERROR', 'STALE', 'NOT_IMPLEMENTED', 'UNAVAILABLE')]
         [string]$Status,
 
         [Parameter(Mandatory = $true)]
@@ -656,7 +656,10 @@ function Get-NetworkState {
         Internet = (New-NetworkObservation -Kind internet -Status NOT_IMPLEMENTED -Source phase-05 -ReasonCode deferred-phase-05 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
         Dns = (New-NetworkObservation -Kind dns -Status NOT_IMPLEMENTED -Source phase-09 -ReasonCode deferred-phase-09 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
         Routing = $routeEvidence.Routing
-        Protection = (New-NetworkObservation -Kind protection -Status NOT_IMPLEMENTED -Source phase-07 -ReasonCode deferred-phase-07 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
+        # This is intentionally an availability observation, not a WFP call.
+        # Phase 06 requires an isolated, authorized Windows validation host
+        # before a native WFP adapter can be introduced or reported active.
+        Protection = (New-NetworkObservation -Kind protection -Status UNAVAILABLE -Source phase-07 -ReasonCode windows-wfp-adapter-unavailable -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation)
         Quality = (New-NetworkObservation -Kind quality -Status NOT_IMPLEMENTED -Source phase-11 -ReasonCode deferred-phase-11 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
     }
 }
@@ -830,6 +833,7 @@ function Show-Status {
     param(
         [object[]]$ClaudeProcesses,
         [Parameter(Mandatory = $true)]$VpnObservation,
+        [Parameter(Mandatory = $true)]$ProtectionObservation,
         [Parameter(Mandatory = $true)]$NetworkPolicy,
         [bool]$AutoKilled,
         [string]$AutoKillReason,
@@ -880,6 +884,9 @@ function Show-Status {
     else {
         Write-StatusLine 'VPN: Routing not verified - Claude auto-kill is armed' Red
     }
+
+    $protectionStatus = Get-NetworkObservationStatus -Observation $ProtectionObservation -Now (Get-NetworkNowMilliseconds) -Generation $ProtectionObservation.Generation
+    Write-StatusLine ('NETWORK ENFORCEMENT: {0} ({1}). No application-level kill switch is active.' -f $protectionStatus, $ProtectionObservation.ReasonCode) Red
 
     Write-StatusLine ''
     if (-not $TimeZoneEnforced) {
@@ -939,6 +946,8 @@ function Invoke-SelfTest {
     if ((Get-NetworkObservationStatus -Observation $networkSample -Now 120 -Generation 1) -ne 'VERIFIED') { throw 'Fresh network observation failed.' }
     if ((Get-NetworkObservationStatus -Observation $networkSample -Now 151 -Generation 1) -ne 'STALE') { throw 'Expired network observation failed.' }
     if ((Get-NetworkPolicyDecision -VpnObservation $networkSample -Now 120 -Generation 1).Action -ne 'AllowProcess') { throw 'Network policy verified transition failed.' }
+    $protectionSample = New-NetworkObservation -Kind protection -Status UNAVAILABLE -Source self-test -ReasonCode adapter-unavailable -ObservedAt 100 -ValidFor 50 -Generation 1
+    if ((Get-NetworkObservationStatus -Observation $protectionSample -Now 120 -Generation 1) -ne 'UNAVAILABLE') { throw 'Enforcement availability transition failed.' }
     $diagnosticSchedule = New-NetworkDiagnosticSchedule
     if (-not (Start-NetworkDiagnosticSchedule -Schedule $diagnosticSchedule -Now 100 -Generation 1 -Interval 50)) { throw 'Diagnostic schedule start failed.' }
     if (Complete-NetworkDiagnosticSchedule -Schedule $diagnosticSchedule -Now 151 -Generation 1 -Timeout 50) { throw 'Diagnostic timeout was accepted.' }
@@ -1098,7 +1107,7 @@ try {
             $claudeProcesses = @(Get-ClaudeProcesses)
         }
 
-        Show-Status -ClaudeProcesses $claudeProcesses -VpnObservation $networkState.Vpn -NetworkPolicy $networkPolicy -AutoKilled $autoKilled `
+        Show-Status -ClaudeProcesses $claudeProcesses -VpnObservation $networkState.Vpn -ProtectionObservation $networkState.Protection -NetworkPolicy $networkPolicy -AutoKilled $autoKilled `
             -AutoKillReason $autoKillReason -CurrentTimeZone $currentTimeZone `
             -TargetTimeZone $targetTimeZone -TimeZoneSynced $timeZoneSynced `
             -TimeZoneChangeFailed $timeZoneChangeFailed -TimeZoneChangedTo $timeZoneChangedTo `

@@ -78,7 +78,7 @@ $incompleteRouteEvidence = Get-RouteVerifiedVpnObservation -ObservedAt 100 -Gene
 Assert-Equal 'CANDIDATE' $incompleteRouteEvidence.Vpn.Status 'missing IPv6 coverage is not verified'
 $networkState = Get-NetworkState -ObservedAt 100 -Generation 7 -CommandAvailable { param($Name) $false } -CimAdapterProvider { @() } -NetAdapterProvider { [pscustomobject]$Fixtures.VpnAdapter } -NetIPInterfaceProvider { $Fixtures.NetIPInterfaces | ForEach-Object { [pscustomobject]$_ } } -NetIPAddressProvider { $Fixtures.NetIPAddresses | ForEach-Object { [pscustomobject]$_ } } -NetRouteProvider { $Fixtures.NetRoutes | ForEach-Object { [pscustomobject]$_ } }
 Assert-Equal 'NOT_IMPLEMENTED' $networkState.Internet.Status 'internet probe is explicitly deferred'
-Assert-Equal 'NOT_IMPLEMENTED' $networkState.Protection.Status 'network enforcement is explicitly deferred'
+Assert-Equal 'UNAVAILABLE' $networkState.Protection.Status 'network enforcement availability is explicit'
 
 $schedule = New-NetworkDiagnosticSchedule
 Assert-True (Start-NetworkDiagnosticSchedule -Schedule $schedule -Now 100 -Generation 7 -Interval 50) 'diagnostic schedule starts'

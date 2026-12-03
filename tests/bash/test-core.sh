@@ -57,6 +57,26 @@ vpn_error_observation=$(claude_watch_network_observation_create vpn ERROR fixtur
 assert_equals 'stop-process|legacy-vpn-error' "$(claude_watch_network_policy_evaluate "$vpn_error_observation" 120 7)" 'failed legacy collection is fail-closed'
 assert_fails 'invalid network status rejected' claude_watch_network_observation_create vpn CONNECTED fixture invalid 0 1 1
 assert_fails 'malformed network observation rejected' claude_watch_network_observation_is_valid 'vpn|CANDIDATE|fixture'
+protection_observation=$(claude_watch_network_observation_create protection UNAVAILABLE phase-07 macos-network-extension-unavailable 100 50 7)
+assert_equals 'UNAVAILABLE' "$(claude_watch_network_effective_status "$protection_observation" 120 7)" 'unavailable enforcement is explicit and fresh'
+
+policy_nonce='0123456789abcdef0123456789abcdef'
+prepared_policy=$(claude_watch_enforcement_policy_prepare 12 "$policy_nonce" VERIFIED utun3 VERIFIED VERIFIED VERIFIED tcp-udp none 7 7)
+assert_equals "prepared|12|$policy_nonce|utun3|ipv4-ipv6|tcp-udp|7" "$prepared_policy" 'complete enforcement policy is serialized deterministically'
+assert_equals 'true' "$(claude_watch_enforcement_policy_is_valid "$prepared_policy" && printf true || printf false)" 'prepared enforcement policy is valid'
+assert_equals 'rejected|IDENTITY_AMBIGUOUS' "$(claude_watch_enforcement_policy_prepare 12 "$policy_nonce" CANDIDATE utun3 VERIFIED VERIFIED VERIFIED tcp-udp none 7 7)" 'ambiguous identity is rejected'
+assert_equals 'rejected|TUNNEL_UNKNOWN' "$(claude_watch_enforcement_policy_prepare 12 "$policy_nonce" VERIFIED en0 VERIFIED VERIFIED VERIFIED tcp-udp none 7 7)" 'physical interface is rejected'
+assert_equals 'rejected|IP_FAMILY_COVERAGE_INCOMPLETE' "$(claude_watch_enforcement_policy_prepare 12 "$policy_nonce" VERIFIED utun3 VERIFIED VERIFIED CANDIDATE tcp-udp none 7 7)" 'incomplete IPv6 coverage is rejected'
+assert_equals 'rejected|PROTOCOL_COVERAGE_INCOMPLETE' "$(claude_watch_enforcement_policy_prepare 12 "$policy_nonce" VERIFIED utun3 VERIFIED VERIFIED VERIFIED tcp none 7 7)" 'incomplete protocol coverage is rejected'
+assert_equals 'rejected|DELEGATED_FLOW_UNATTRIBUTED' "$(claude_watch_enforcement_policy_prepare 12 "$policy_nonce" VERIFIED utun3 VERIFIED VERIFIED VERIFIED tcp-udp UNKNOWN 7 7)" 'unknown delegated flow is rejected'
+assert_equals 'rejected|STALE_GENERATION' "$(claude_watch_enforcement_policy_prepare 12 "$policy_nonce" VERIFIED utun3 VERIFIED VERIFIED VERIFIED tcp-udp none 7 8)" 'stale policy generation is rejected'
+assert_equals 'rejected|INVALID_POLICY_INPUT' "$(claude_watch_enforcement_policy_prepare 0 bad VERIFIED utun3 VERIFIED VERIFIED VERIFIED tcp-udp none 7 7)" 'malformed revision and nonce are rejected'
+assert_equals 'READY' "$(claude_watch_enforcement_transition UNAVAILABLE capability-ready)" 'adapter lifecycle becomes ready only after capability check'
+assert_equals 'INSTALLING' "$(claude_watch_enforcement_transition READY install-requested)" 'adapter lifecycle enters installation'
+assert_equals 'ENFORCED' "$(claude_watch_enforcement_transition INSTALLING install-verified)" 'only verified installation reaches enforced model state'
+assert_equals 'DEGRADED' "$(claude_watch_enforcement_transition ENFORCED tunnel-replaced)" 'tunnel replacement degrades enforcement model state'
+assert_equals 'WITHDRAWN' "$(claude_watch_enforcement_transition INSTALLING withdraw-verified)" 'verified withdrawal reaches withdrawn model state'
+assert_fails 'invalid enforcement lifecycle transition is rejected' claude_watch_enforcement_transition READY install-verified
 
 route_fixture=$'Destination Gateway Flags Netif\ndefault 10.0.0.1 UGSc utun3\n0/1 10.0.0.1 UGSc utun3\n128/1 10.0.0.1 UGSc utun3'
 route_records=$(printf '%s\n' "$route_fixture" | claude_watch_parse_route_interfaces)
@@ -143,6 +163,8 @@ scutil() { return 1; }
 netstat() { return 1; }
 claude_watch_collect_vpn_observation 200 9
 assert_equals 'ERROR' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2)" 'command failures are not silently treated as disconnected'
+claude_watch_collect_network_state 200 9
+assert_equals 'UNAVAILABLE' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_PROTECTION_OBSERVATION" 2)" 'state collection reports unavailable enforcement without invoking an adapter'
 
 signals=''
 kill() {

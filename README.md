@@ -21,19 +21,30 @@ Manual and policy-triggered stops share one bounded path. On macOS, each candida
 
 ## Network-state behavior
 
-Every platform now represents VPN, internet, DNS, routing, protection, and connection-quality observations with an explicit status, source, reason code, observation time, freshness window, and generation. Statuses distinguish `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, and `NOT_IMPLEMENTED`. Phase 04 implements VPN/routing observations; internet, DNS, protection, and quality remain explicitly deferred and are never reported as healthy.
+Every platform now represents VPN, internet, DNS, routing, protection, and connection-quality observations with an explicit status, source, reason code, observation time, freshness window, and generation. Statuses distinguish `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, `NOT_IMPLEMENTED`, and `UNAVAILABLE`. Phase 04 implements VPN/routing observations; Phase 07 represents protection-adapter absence as `UNAVAILABLE`, never as protected; remaining deferred observations are never reported as healthy.
 
 Phase 04 treats profiles and adapter/interface names only as `CANDIDATE` evidence. It emits `VERIFIED` only after a single selected tunnel has an operational assigned address and its stable interface identifier correlates with effective IPv4 and IPv6 default-route evidence. IPv4 accepts either `0.0.0.0/0` or OpenVPN-style `0.0.0.0/1` plus `128.0.0.0/1`; IPv6 requires `::/0` unless the user explicitly sets `CLAUDE_WATCH_IPV6_POLICY=disabled`. Ambiguous tunnels, a physical-route fallback, unavailable/malformed evidence, or incomplete IPv6 coverage do not authorize Claude. `CLAUDE_WATCH_VPN_INTERFACE` (macOS) and `CLAUDE_WATCH_VPN_INTERFACE_INDEX` (Windows) select one candidate explicitly when several are present.
 
 Route verification is limited evidence about local route selection. It neither proves internet reachability, VPN-server transport, DNS behavior, public IP, application traffic traversal, absence of more-specific exceptions, leak resistance, nor a kill switch. It makes no route, DNS, VPN, firewall, or network-setting changes.
 
-Phase 06 records what a later application-level enforcement feature would need,
-but adds no such feature. macOS is blocked pending a product-owned,
-Apple-approved Network Extension deployment and isolated traffic proof. Windows
-WFP is a conditional design candidate only and cannot proceed without an
-authorized Windows validation environment. PF, VPN names/extensions owned by
-other products, and firewall scripts are not presented as a kill switch. See
-[ADR-006](docs/ADR-006-network-enforcement.md).
+Phase 07 makes the absence of an enforcement adapter explicit in the terminal:
+`NETWORK ENFORCEMENT: UNAVAILABLE` is not protection. macOS remains blocked
+pending a product-owned, signed, entitled Network Extension and isolated
+traffic proof. Windows WFP remains a conditional design candidate only and
+cannot proceed without an authorized Windows validation environment. PF, VPN
+names/extensions owned by other products, and firewall scripts are not
+presented as a kill switch. See [ADR-006](docs/ADR-006-network-enforcement.md)
+and the [Phase 07 record](docs/PHASE_07_NETWORK_ENFORCEMENT.md).
+
+The native macOS delivery path is cancelled for the current project scope.
+Accordingly, no System Extension, entitlement request, signing work, live
+policy, packet capture, or traffic-enforcement claim is planned or performed.
+
+The macOS core has deterministic policy preparation for a future adapter: it
+rejects incomplete identity, tunnel, IPv4/IPv6, TCP/UDP, delegation, nonce,
+revision, and generation evidence. This is not an adapter and does not install
+or verify a network policy. `bash ./tools/check-macos-enforcement-readiness.sh`
+checks local prerequisites without modifying the host.
 
 Phase 05 adds a macOS-only, bounded, single-flight connectivity worker. It starts only after fresh route verification, checks the selected route before DNS and before every pinned HTTPS destination, and discards a result if routing changes. It uses the system resolver, short TCP/443 reachability checks, and two small HTTPS GETs with normal certificate verification; it never sends credentials or application traffic. A configured proxy causes a truthful `proxy-interference-suspected` result rather than a proxy bypass. The defaults contact `clients3.google.com/generate_204` and `www.cloudflare.com/cdn-cgi/trace` at most once per 30 seconds; configure the interval, total/per-probe budgets, or the strict `host|path|expected-status` list with `CLAUDE_WATCH_DIAGNOSTIC_INTERVAL_MS`, `CLAUDE_WATCH_DIAGNOSTIC_TIMEOUT_MS`, `CLAUDE_WATCH_DIAGNOSTIC_PROBE_TIMEOUT_MS`, and `CLAUDE_WATCH_HTTPS_PROBES`.
 

@@ -579,7 +579,11 @@ claude_watch_collect_network_state() {
     CLAUDE_WATCH_INTERNET_OBSERVATION=$(claude_watch_network_observation_create internet UNKNOWN phase-05 diagnostic-pending "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
     CLAUDE_WATCH_DNS_OBSERVATION=$(claude_watch_network_observation_create dns UNKNOWN phase-05 diagnostic-pending "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
     [[ -n "${CLAUDE_WATCH_ROUTING_OBSERVATION:-}" ]] || CLAUDE_WATCH_ROUTING_OBSERVATION=$(claude_watch_network_observation_create routing UNKNOWN phase-04 routing-observation-unavailable "$now" 0 "$generation")
-    CLAUDE_WATCH_PROTECTION_OBSERVATION=$(claude_watch_network_observation_create protection NOT_IMPLEMENTED phase-07 deferred-phase-07 "$now" 0 "$generation") || return 1
+    # This is intentionally an availability observation, not an adapter
+    # invocation. Phase 06 rejected PF and this product has no signed,
+    # entitled Network Extension provider. A route-verified VPN and the
+    # process-stop policy must never be rendered as network enforcement.
+    CLAUDE_WATCH_PROTECTION_OBSERVATION=$(claude_watch_network_observation_create protection UNAVAILABLE phase-07 macos-network-extension-unavailable "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
     CLAUDE_WATCH_QUALITY_OBSERVATION=$(claude_watch_network_observation_create quality UNKNOWN phase-05 diagnostic-pending "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
 }
 
@@ -1038,6 +1042,9 @@ while true; do
     dns_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_DNS_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     quality_reason=$(claude_watch_network_observation_field "$CLAUDE_WATCH_QUALITY_OBSERVATION" 4)
     printf '\033[2K%b\n' "${YELLOW}${BOLD}CONNECTIVITY: ${connectivity_status} (${connectivity_reason}); DNS: ${dns_status}; diagnosis: ${quality_reason}. Route evidence remains separate; no protection or leak claim.${RESET}"
+    protection_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_PROTECTION_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
+    protection_reason=$(claude_watch_network_observation_field "$CLAUDE_WATCH_PROTECTION_OBSERVATION" 4)
+    printf '\033[2K%b\n' "${RED}${BOLD}NETWORK ENFORCEMENT: ${protection_status} (${protection_reason}). No application-level kill switch is active.${RESET}"
 
     if [[ "$timezone_enforcement" == false ]]; then
         printf '\033[2K%b\n' "${YELLOW}${BOLD}TIME ZONE: ${timezone:-Unknown} — protection skipped for this session${RESET}"

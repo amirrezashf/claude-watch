@@ -36,6 +36,19 @@ use the `discover`/`prepare`/`install`/`verify`/`withdraw` contract in
 Firewall, mutate a third-party VPN, or treat the monitor polling loop as an
 enforcement control.
 
+Phase 07 adds only deterministic representation of adapter absence. Do not
+replace `UNAVAILABLE` with a command-success, route, process-stop, or
+configuration-based `ENFORCED` result. A native adapter requires a separate
+security review, signing/deployment prerequisites, an isolated authorized
+environment, and the traffic evidence listed in ADR-006 before it may be
+connected to either monitor.
+
+The read-only macOS preflight is `bash ./tools/check-macos-enforcement-readiness.sh`.
+Its checks and limitations are documented in
+[macOS enforcement readiness](MACOS_ENFORCEMENT_READINESS.md). It must not be
+used as evidence that an entitlement, installed extension, or traffic policy
+exists.
+
 ## Official references
 
 - [Apple: change date and time on Mac](https://support.apple.com/guide/mac-help/change-the-date-and-time-mchlp2996/mac) — user-facing time-zone behavior; privileged command behavior still needs platform testing.

@@ -25,6 +25,23 @@ Claude Watch is a local, interactive helper. Its current mitigation is process t
   Windows Firewall scripting are not accepted substitutes. See
   [ADR-006](docs/ADR-006-network-enforcement.md).
 
+## Enforcement availability (Phase 07)
+
+The monitor now reports `protection = UNAVAILABLE` with a platform-specific
+reason (`macos-network-extension-unavailable` or
+`windows-wfp-adapter-unavailable`). This is an explicit fail-closed statement
+of capability absence, not an adapter invocation and not evidence that traffic
+is blocked. No firewall rule, PF anchor, Network Extension, WFP provider,
+service, driver, privileged IPC endpoint, persistent setting, or live network
+policy is installed by this repository.
+
+Only a separately packaged native adapter may later report `ENFORCED`, and
+only after it has atomically installed and enumerated its own policy objects
+and passed the traffic matrix in ADR-006. It must retain restrictive coverage
+for stale generation, tunnel loss/replacement, partial installation, crashes,
+and existing flows. Until that validation exists, there is no recovery or
+rollback command because there is no project-owned policy to remove.
+
 ## Reporting a vulnerability
 
 Do not open a public issue for a suspected security vulnerability. Contact the repository owner privately through the GitHub profile linked by the repository, include affected revision/platform, reproduction steps, impact, and a safe proof of concept. Do not include credentials, private addresses, or executable payloads. The project currently has no published response-time or bounty commitment.

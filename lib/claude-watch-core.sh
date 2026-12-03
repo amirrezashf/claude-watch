@@ -243,7 +243,7 @@ claude_watch_network_kind_is_valid() {
 
 claude_watch_network_status_is_valid() {
     case "$1" in
-        UNKNOWN|CANDIDATE|VERIFIED|ABSENT|ERROR|STALE|NOT_IMPLEMENTED) return 0 ;;
+        UNKNOWN|CANDIDATE|VERIFIED|ABSENT|ERROR|STALE|NOT_IMPLEMENTED|UNAVAILABLE) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -369,6 +369,91 @@ claude_watch_network_is_positive_vpn() {
 
     status=$(claude_watch_network_effective_status "$vpn_observation" "$now" "$generation") || return 1
     [[ "$status" == VERIFIED ]]
+}
+
+# Phase 07 policy preparation is deliberately pure. It accepts only complete,
+# fresh evidence and serializes the minimal input a future native adapter would
+# need. It does not install, verify, or remove any network policy.
+# record: prepared|revision|nonce|tunnel-id|ipv4-ipv6|tcp-udp|generation
+claude_watch_enforcement_nonce_is_valid() {
+    [[ "$1" =~ ^[A-Fa-f0-9]{32}$ ]]
+}
+
+claude_watch_enforcement_tunnel_id_is_valid() {
+    [[ "$1" =~ ^(utun|tun|tap|ppp|ipsec)[A-Za-z0-9_.-]*$ ]]
+}
+
+claude_watch_enforcement_policy_is_valid() {
+    local record="$1"
+    local state revision nonce tunnel coverage protocols generation
+
+    IFS='|' read -r state revision nonce tunnel coverage protocols generation <<EOF
+$record
+EOF
+    [[ "$state" == prepared ]] || return 1
+    [[ "$revision" =~ ^[1-9][0-9]*$ ]] || return 1
+    claude_watch_enforcement_nonce_is_valid "$nonce" || return 1
+    claude_watch_enforcement_tunnel_id_is_valid "$tunnel" || return 1
+    [[ "$coverage" == ipv4-ipv6 && "$protocols" == tcp-udp ]] || return 1
+    claude_watch_network_nonnegative_integer "$generation"
+}
+
+# Prints either a prepared policy or a conservative rejection code. The caller
+# must supply independently verified evidence; this function never upgrades a
+# route, process, or adapter observation into enforcement.
+claude_watch_enforcement_policy_prepare() {
+    local revision="$1"
+    local nonce="$2"
+    local identity_status="$3"
+    local tunnel_id="$4"
+    local routing_status="$5"
+    local ipv4_status="$6"
+    local ipv6_status="$7"
+    local protocol_coverage="$8"
+    local delegated_flow_status="$9"
+    local observation_generation="${10}"
+    local expected_generation="${11}"
+
+    if [[ ! "$revision" =~ ^[1-9][0-9]*$ ]] ||
+       ! claude_watch_enforcement_nonce_is_valid "$nonce" ||
+       ! claude_watch_network_nonnegative_integer "$observation_generation" ||
+       ! claude_watch_network_nonnegative_integer "$expected_generation"; then
+        printf 'rejected|INVALID_POLICY_INPUT'
+    elif [[ "$observation_generation" != "$expected_generation" ]]; then
+        printf 'rejected|STALE_GENERATION'
+    elif [[ "$identity_status" != VERIFIED ]]; then
+        printf 'rejected|IDENTITY_AMBIGUOUS'
+    elif ! claude_watch_enforcement_tunnel_id_is_valid "$tunnel_id" || [[ "$routing_status" != VERIFIED ]]; then
+        printf 'rejected|TUNNEL_UNKNOWN'
+    elif [[ "$ipv4_status" != VERIFIED || "$ipv6_status" != VERIFIED ]]; then
+        printf 'rejected|IP_FAMILY_COVERAGE_INCOMPLETE'
+    elif [[ "$protocol_coverage" != tcp-udp ]]; then
+        printf 'rejected|PROTOCOL_COVERAGE_INCOMPLETE'
+    elif [[ "$delegated_flow_status" != none && "$delegated_flow_status" != VERIFIED ]]; then
+        printf 'rejected|DELEGATED_FLOW_UNATTRIBUTED'
+    else
+        printf 'prepared|%s|%s|%s|ipv4-ipv6|tcp-udp|%s' \
+            "$revision" "$nonce" "$tunnel_id" "$observation_generation"
+    fi
+}
+
+# Deterministic model of adapter lifecycle. It is test-only scaffolding; a
+# native adapter may emit install-verified only after its real policy-object
+# enumeration succeeds. The Bash monitor never invokes this transition.
+claude_watch_enforcement_transition() {
+    local state="$1"
+    local event="$2"
+
+    case "$state:$event" in
+        UNAVAILABLE:capability-ready) printf READY ;;
+        READY:install-requested) printf INSTALLING ;;
+        INSTALLING:install-verified) printf ENFORCED ;;
+        INSTALLING:install-partial) printf PARTIAL ;;
+        ENFORCED:evidence-stale|ENFORCED:tunnel-replaced|ENFORCED:adapter-crashed) printf DEGRADED ;;
+        DEGRADED:withdraw-requested|PARTIAL:withdraw-requested|ERROR:withdraw-requested) printf INSTALLING ;;
+        INSTALLING:withdraw-verified) printf WITHDRAWN ;;
+        *) return 1 ;;
+    esac
 }
 
 # Diagnostic scheduling is a deterministic state machine.  Phase 03 does not
