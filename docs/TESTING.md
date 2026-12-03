@@ -14,9 +14,9 @@ All tests must be deterministic and non-destructive. They must not start the int
 | macOS | `bash ./claude-watch.sh --self-test` | Existing deterministic state logic | PASS locally |
 | Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1` | Fixture process/VPN states, provider failures, mocked termination | NOT RUN — explicitly outside the current project scope |
 | Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest` | Existing deterministic state logic | NOT RUN — explicitly outside the current project scope |
-| GitHub Actions | Compatibility workflow | macOS Bash checks | Pending remote run |
+| GitHub Actions | Compatibility workflow | Portable Bash regression checks | Pending remote run |
 
-The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evidence for Intel macOS or Windows.
+The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evidence for Intel macOS or Windows. GitHub-hosted CI runs a newer Bash on Linux and does not replace this macOS Bash 3.2 evidence.
 
 ## Fixtures and mocks
 
@@ -29,4 +29,4 @@ No third-party test framework is a runtime dependency. Pester and PSScriptAnalyz
 
 ## CI
 
-The single `Compatibility` workflow has explicit `contents: read` permission and a five-minute job limit. The macOS job uses `macos-latest`, reports the system `/bin/bash` version, and runs syntax, fixtures, and self-test. Windows fixture tests remain in the repository but are intentionally not scheduled. Runner availability and results must be checked from an actual workflow run.
+The single `Compatibility` workflow has explicit `contents: read` permission and a five-minute job limit. It runs syntax, fixtures, and self-test on `ubuntu-latest`. Windows fixture tests remain in the repository but are intentionally not scheduled. The job is regression coverage only; it does not substitute for the recorded local macOS Bash 3.2 validation.

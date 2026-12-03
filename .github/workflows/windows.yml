@@ -10,17 +10,17 @@ permissions:
   contents: read
 
 jobs:
-  macos-bash:
-    runs-on: macos-latest
+  bash-regression:
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Validate Bash 3.2-compatible syntax and fixture tests
+      - name: Validate portable Bash syntax and fixture tests
         run: |
-          /bin/bash --version
-          /bin/bash -n ./lib/claude-watch-core.sh
-          /bin/bash -n ./claude-watch.sh
-          /bin/bash ./tests/bash/test-core.sh
-          /bin/bash ./claude-watch.sh --self-test
+          bash --version
+          bash -n ./lib/claude-watch-core.sh
+          bash -n ./claude-watch.sh
+          bash ./tests/bash/test-core.sh
+          bash ./claude-watch.sh --self-test
