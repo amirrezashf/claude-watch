@@ -1,6 +1,22 @@
 # Changelog
 
-## Unreleased — Phase 01
+## Unreleased — Phase 03
+
+- Replaced collapsed VPN status consumption with a cross-platform structured observation contract for VPN, internet, DNS, routing, protection, and quality. Each observation carries status, source, reason code, elapsed observation time, freshness, and generation.
+- Reclassified interface/profile/route detection as a legacy `CANDIDATE`, not verified tunnel connectivity. Unknown, stale, absent, and failed evidence preserve the identity-guarded Claude process-stop policy without claiming network blocking or protection.
+- Added deterministic freshness, generation-invalidation, backwards-clock, timeout, cancellation, and single-flight scheduling tests. Phase 03 creates no network probes or diagnostic workers.
+- Switched Windows monitor refresh deadlines from wall-clock `Get-Date` to `Stopwatch` elapsed time; macOS prefers `CLOCK_MONOTONIC` where available and rejects backwards fallback observations as stale.
+- Updated architecture, security, development, testing, roadmap, and README documentation with state semantics and actual platform coverage.
+
+## Phase 02
+
+- Replaced macOS name-prefix matching with explicit executable paths, verified official bundle metadata/signature, exact start-time records, and direct verified-parent checks for observed Claude Electron helpers.
+- Added a shared manual/automatic bounded termination path with identity rechecks before `TERM` and `KILL`, PID-reuse/identity-change skips, and truthful result counters.
+- Extended deterministic Bash coverage with mocked process metadata, verification, process existence, signals, and waits. No real application is enumerated or terminated by the tests.
+- Replaced Windows name-prefix authorization with an AppX/MSIX package-root, creation-time, and exact executable-path check; added revalidated graceful/forced stop handling and deterministic Windows fixtures.
+- Documented supported identities, unsupported variants, permissions, residual races, and the explicitly NOT RUN Windows validation status.
+
+## Phase 01 baseline
 
 - Audited fork revision `70b75fce94bd1f3523403db020820510e54b597e` against upstream revision `c2e587e4d61a62b835640058f15cb2b1d7b5707f`.
 - Added Bash 3.2-compatible pure parsing/decision helpers and fixture tests; extracted PowerShell pure selection logic and injectable providers for deterministic tests.

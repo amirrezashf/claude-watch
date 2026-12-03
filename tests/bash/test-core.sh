@@ -4,6 +4,8 @@ set -u
 TEST_DIR=$(cd "$(dirname "$0")" && pwd -P)
 ROOT_DIR=$(cd "$TEST_DIR/../.." && pwd -P)
 . "$ROOT_DIR/lib/claude-watch-core.sh"
+CLAUDE_WATCH_LIBRARY=true
+. "$ROOT_DIR/claude-watch.sh"
 
 failures=0
 
@@ -43,12 +45,199 @@ assert_equals 'prompt' "$(claude_watch_timezone_action_for_authorization false)"
 assert_equals 'change' "$(claude_watch_timezone_action_for_authorization true)" 'authorized action'
 assert_fails 'unknown authorization state' claude_watch_timezone_action_for_authorization unknown
 
+vpn_observation=$(claude_watch_network_observation_create vpn CANDIDATE fixture legacy-service-connected 100 50 7)
+assert_equals 'CANDIDATE' "$(claude_watch_network_effective_status "$vpn_observation" 150 7)" 'fresh candidate observation'
+assert_equals 'STALE' "$(claude_watch_network_effective_status "$vpn_observation" 151 7)" 'expired observation becomes stale'
+assert_equals 'STALE' "$(claude_watch_network_effective_status "$vpn_observation" 120 8)" 'obsolete generation becomes stale'
+assert_equals 'STALE' "$(claude_watch_network_effective_status "$vpn_observation" 99 7)" 'backwards fallback clock becomes stale'
+assert_equals 'allow-process|legacy-vpn-candidate' "$(claude_watch_network_policy_evaluate "$vpn_observation" 120 7)" 'candidate policy is deterministic'
+vpn_error_observation=$(claude_watch_network_observation_create vpn ERROR fixture legacy-command-failed 100 50 7)
+assert_equals 'stop-process|legacy-vpn-error' "$(claude_watch_network_policy_evaluate "$vpn_error_observation" 120 7)" 'failed legacy collection is fail-closed'
+assert_fails 'invalid network status rejected' claude_watch_network_observation_create vpn CONNECTED fixture invalid 0 1 1
+assert_fails 'malformed network observation rejected' claude_watch_network_observation_is_valid 'vpn|CANDIDATE|fixture'
+
+schedule=$(claude_watch_diagnostic_schedule_new)
+schedule=$(claude_watch_diagnostic_schedule_start "$schedule" 100 7 50)
+assert_equals 'running|100|7|100' "$schedule" 'diagnostic schedule starts once'
+assert_fails 'single-flight schedule rejects duplicate start' claude_watch_diagnostic_schedule_start "$schedule" 101 7 50
+assert_fails 'late diagnostic completion rejected' claude_watch_diagnostic_schedule_complete "$schedule" 151 7 50
+assert_fails 'obsolete diagnostic completion rejected' claude_watch_diagnostic_schedule_complete "$schedule" 120 8 50
+schedule=$(claude_watch_diagnostic_schedule_complete "$schedule" 120 7 50)
+assert_equals 'idle|100|-1|-1' "$schedule" 'current diagnostic completion accepted'
+assert_equals 'idle|100|-1|-1' "$(claude_watch_diagnostic_schedule_cancel "$schedule")" 'diagnostic cancellation is idempotent'
+
+NETWORK_OBSERVATION_FRESH_MS=5000
+scutil() {
+    case "$1:$2" in
+        --nc:list) printf 'Connected services in the current set:\n* (Connected) \"Fixture VPN\"\n' ;;
+        --nwi:) printf 'Network interfaces: en0\n' ;;
+    esac
+}
+netstat() { printf 'Destination Gateway Flags Netif\ndefault 1.1.1.1 UGSc en0\n'; }
+CLAUDE_WATCH_VPN_OBSERVATION=$(claude_watch_collect_vpn_observation 200 9)
+assert_equals 'CANDIDATE' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2)" 'legacy service becomes candidate, not verified'
+assert_equals 'scutil-nc' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 3)" 'candidate source is retained'
+scutil() { return 1; }
+netstat() { return 1; }
+CLAUDE_WATCH_VPN_OBSERVATION=$(claude_watch_collect_vpn_observation 200 9)
+assert_equals 'ERROR' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2)" 'command failures are not silently treated as disconnected'
+
 signals=''
 kill() {
     signals="${signals}${1#-}:$2 "
 }
 claude_watch_signal_pids TERM $'42\ninvalid\n43'
 assert_equals 'TERM:42 TERM:43 ' "$signals" 'mock termination dispatch'
+
+assert_equals 'desktop' "$(claude_watch_macos_path_role '/Applications/Claude.app/Contents/MacOS/Claude')" 'desktop executable shape'
+assert_equals 'helper' "$(claude_watch_macos_path_role '/Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)')" 'helper executable shape'
+assert_equals 'none' "$(claude_watch_macos_path_role '/usr/local/bin/node')" 'generic interpreter rejected'
+assert_equals '/Applications/Claude.app' "$(claude_watch_macos_bundle_from_executable '/Applications/Claude.app/Contents/MacOS/Claude')" 'desktop bundle extraction'
+
+macos_fixture_state='inventory'
+claude_watch_macos_verify_bundle() {
+    return 0
+}
+claude_watch_macos_process_snapshot() {
+    case "$macos_fixture_state" in
+        inventory)
+            printf '%s\n' \
+                '101|1|Wed Dec  3 16:00:00 2026|/Applications/Claude.app/Contents/MacOS/Claude' \
+                '102|101|Wed Dec  3 16:00:01 2026|/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper' \
+                '103|1|Wed Dec  3 16:00:02 2026|/tmp/Claude.app/Contents/MacOS/Claude' \
+                '104|1|Wed Dec  3 16:00:03 2026|/usr/local/bin/node' \
+                '105|999|Wed Dec  3 16:00:04 2026|/Applications/Claude.app/Contents/Frameworks/Claude Helper (GPU).app/Contents/MacOS/Claude Helper (GPU)'
+            ;;
+        original)
+            printf '%s\n' '201|1|Wed Dec  3 16:10:00 2026|/Applications/Claude.app/Contents/MacOS/Claude'
+            ;;
+        reused)
+            printf '%s\n' '201|1|Wed Dec  3 16:11:00 2026|/Applications/Claude.app/Contents/MacOS/Claude'
+            ;;
+        stopping)
+            printf '%s\n' '201|1|Wed Dec  3 16:10:00 2026|/Applications/Claude.app/Contents/MacOS/Claude'
+            ;;
+        gone)
+            ;;
+        respawn)
+            printf '%s\n' '202|1|Wed Dec  3 16:12:00 2026|/Applications/Claude.app/Contents/MacOS/Claude'
+            ;;
+        partial-initial)
+            printf '%s\n' \
+                '211|1|Wed Dec  3 16:30:00 2026|/Applications/Claude.app/Contents/MacOS/Claude' \
+                '212|1|Wed Dec  3 16:31:00 2026|/Applications/Claude.app/Contents/MacOS/Claude'
+            ;;
+        partial-after-term)
+            printf '%s\n' \
+                '211|1|Wed Dec  3 16:30:00 2026|/Applications/Claude.app/Contents/MacOS/Claude' \
+                '212|1|Wed Dec  3 16:31:00 2026|/Applications/Claude.app/Contents/MacOS/Claude'
+            ;;
+        partial-remaining)
+            printf '%s\n' '212|1|Wed Dec  3 16:31:00 2026|/Applications/Claude.app/Contents/MacOS/Claude'
+            ;;
+    esac
+}
+
+claude_watch_macos_collect_processes
+assert_equals $'101\n102' "$(claude_pids)" 'only verified desktop and child helper selected'
+assert_equals '2' "$(claude_watch_count_records "$CLAUDE_WATCH_UNKNOWN_PROCESSES")" 'ambiguous desktop and orphan helper are unknown'
+
+macos_fixture_state='original'
+claude_watch_macos_pid_exists() {
+    if [[ "$macos_fixture_state" == partial-remaining && "$1" == 211 ]]; then
+        return 1
+    fi
+    [[ "$macos_fixture_state" != gone ]]
+}
+termination_signals=''
+kill() {
+    termination_signals="${termination_signals}${1#-}:$2 "
+    if [[ "$1" == '-TERM' ]]; then
+        macos_fixture_state='stopping'
+    elif [[ "$1" == '-KILL' ]]; then
+        macos_fixture_state='gone'
+    fi
+}
+sleep() {
+    :
+}
+kill_claude
+assert_equals 'TERM:201 KILL:201 ' "$termination_signals" 'termination revalidates before forced signal'
+assert_equals 'targets=1 stopped=1 already-exited=0 skipped-uncertain=0 failed=0 remaining=0 unknown=0' "$CLAUDE_WATCH_TERMINATION_SUMMARY" 'verified termination result'
+
+macos_fixture_state='original'
+termination_signals=''
+claude_watch_macos_record_is_current() {
+    return 1
+}
+kill() {
+    termination_signals="${termination_signals}${1#-}:$2 "
+}
+kill_claude || true
+assert_equals '' "$termination_signals" 'PID reuse skips termination before first signal'
+assert_equals 'targets=1 stopped=0 already-exited=0 skipped-uncertain=1 failed=0 remaining=1 unknown=0' "$CLAUDE_WATCH_TERMINATION_SUMMARY" 'PID reuse result is truthful'
+
+claude_watch_macos_record_is_current() {
+    local record="$1"
+    case "$macos_fixture_state" in
+        original|stopping)
+            [[ "$record" == '201|1|Wed Dec  3 16:10:00 2026|/Applications/Claude.app/Contents/MacOS/Claude|desktop' ]]
+            ;;
+        partial-initial|partial-after-term)
+            [[ "$record" == '211|1|Wed Dec  3 16:30:00 2026|/Applications/Claude.app/Contents/MacOS/Claude|desktop' || "$record" == '212|1|Wed Dec  3 16:31:00 2026|/Applications/Claude.app/Contents/MacOS/Claude|desktop' ]]
+            ;;
+        *) return 1 ;;
+    esac
+}
+claude_watch_macos_pid_exists() {
+    if [[ "$macos_fixture_state" == partial-remaining && "$1" == 211 ]]; then
+        return 1
+    fi
+    [[ "$macos_fixture_state" != gone ]]
+}
+
+macos_fixture_state='original'
+termination_signals=''
+kill() {
+    termination_signals="${termination_signals}${1#-}:$2 "
+    return 1
+}
+kill_claude || true
+assert_equals 'TERM:201 ' "$termination_signals" 'access-denied termination request is attempted once'
+assert_equals 'targets=1 stopped=0 already-exited=0 skipped-uncertain=0 failed=1 remaining=1 unknown=0' "$CLAUDE_WATCH_TERMINATION_SUMMARY" 'access-denied result is truthful'
+
+macos_fixture_state='original'
+termination_signals=''
+kill() {
+    termination_signals="${termination_signals}${1#-}:$2 "
+    if [[ "$1" == '-TERM' ]]; then
+        macos_fixture_state='stopping'
+    else
+        macos_fixture_state='respawn'
+    fi
+}
+kill_claude || true
+assert_equals 'TERM:201 KILL:201 ' "$termination_signals" 'respawn test force signal targets original identity only'
+assert_equals 'targets=1 stopped=0 already-exited=0 skipped-uncertain=1 failed=0 remaining=1 unknown=0' "$CLAUDE_WATCH_TERMINATION_SUMMARY" 'respawn is reported as uncertain and remaining'
+
+macos_fixture_state='partial-initial'
+termination_signals=''
+kill() {
+    termination_signals="${termination_signals}${1#-}:$2 "
+    case "$1:$2" in
+        -TERM:211) macos_fixture_state='partial-after-term' ;;
+        -TERM:212) return 1 ;;
+        -KILL:211) macos_fixture_state='partial-remaining' ;;
+    esac
+}
+kill_claude || true
+assert_equals 'TERM:211 TERM:212 KILL:211 ' "$termination_signals" 'partial failure does not block independent verified target'
+assert_equals 'targets=2 stopped=1 already-exited=0 skipped-uncertain=0 failed=1 remaining=1 unknown=0' "$CLAUDE_WATCH_TERMINATION_SUMMARY" 'partial failure result is truthful'
+
+macos_fixture_state='unavailable'
+refresh_claude_processes
+assert_equals '' "$pids" 'enumeration failure produces no target'
+assert_equals '' "$unknown_processes" 'enumeration failure exposes no invented identity'
 
 if [[ "$failures" -ne 0 ]]; then
     exit 1

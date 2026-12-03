@@ -1,6 +1,6 @@
 # Claude Watch
 
-Claude Watch is an interactive terminal monitor for macOS and Windows. Every two seconds it lists process names that match the current Claude-name rule, obtains heuristic VPN evidence, and applies the project's existing time-zone policy. When the monitor considers its conditions unsafe, it attempts to terminate matching local processes.
+Claude Watch is an interactive terminal monitor for macOS and Windows. Every two seconds it identifies only supported Claude Desktop processes, obtains heuristic VPN evidence, and applies the project's existing time-zone policy. When the monitor considers its conditions unsafe, it attempts to stop confirmed local targets.
 
 > This is **not** a network-level kill switch. It does not install firewall rules, bind network traffic to a VPN, prove that traffic uses a VPN, or prevent traffic during monitor gaps. See [SECURITY.md](SECURITY.md) before relying on it for privacy or security.
 
@@ -8,16 +8,28 @@ Claude Watch is an interactive terminal monitor for macOS and Windows. Every two
 
 - macOS entry point: `./claude-watch.sh [--no-timezone]`; deterministic check: `--self-test`.
 - Windows entry point: `powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 [-NoTimeZone]`; deterministic check: `-SelfTest`.
-- `k` kills matching processes; `t` requests the New York target state; `i` requests the Iran hold state when no matching process is running; `x`, `q`, or Ctrl-C exits.
-- By default, the target is New York while the VPN heuristic reports connected and Iran otherwise. Choosing to skip a time-zone change disables only time-zone handling for that monitor session; it does not disable the VPN-based termination behavior.
+- `k` requests a verified stop for confirmed targets; `t` requests the New York target state; `i` requests the Iran hold state when no confirmed process is running; `x`, `q`, or Ctrl-C exits.
+- By default, the target is New York only while a fresh legacy VPN candidate signal is present and Iran otherwise. Choosing to skip a time-zone change disables only time-zone handling for that monitor session; it does not disable the VPN-based termination behavior.
 
-The current process rule matches process names beginning with `Claude`, followed by the end of the name, a space, or `-`. It does not inspect arbitrary command-line text. This is still a name-based heuristic and can match an unrelated process with a similar name; Phase 02 owns conservative identification and verified termination.
+On macOS, the current supported identity is the locally verified `/Applications/Claude.app` bundle: bundle identifier `com.anthropic.claudefordesktop`, a valid Apple-rooted signature, and Anthropic's observed Team ID `Q6L2SF6YDW`. The monitor accepts only its main executable and the four observed Electron helper executables (`Claude Helper`, `Renderer`, `GPU`, and `Plugin`) whose direct parent is the verified desktop process. It uses `ps` executable metadata, not command-line arguments.
 
-The macOS VPN heuristic checks connected `scutil --nc` services, active `utun` interfaces in `scutil --nwi`, then selected tunnel routes. The Windows heuristic checks connected `Get-VpnConnection` profiles, named active adapters, then `Win32_NetworkAdapter`. Tunnel interfaces and adapter names can be used by non-VPN software, while some VPN configurations may not match; neither result proves routing, reachability, or leak absence. Phase 04 owns VPN/routing verification.
+On Windows, the supported identity is intentionally narrower: only `Claude.exe` at the exact root executable path of an installed `Claude_pzs8sxrjxfjjc` AppX/MSIX package returned by `Get-AppxPackage`. It must also have a creation timestamp and readable executable path. Windows helpers, older/non-AppX distributions, Claude Code/CLI, Node.js, shells, and inaccessible processes remain unsupported and are never termination targets. Windows fixture coverage is maintained but is `NOT RUN` in the currently authorized scope.
+
+An executable merely named `Claude`, a path or argument containing `claude`, Claude Code/CLI, Node.js, shells, generic runtimes, a moved/custom bundle, an orphan helper, unreadable metadata, or an unverified signature is not a supported target. Plausible but unverified desktop-shaped processes are deliberately excluded and are never stopped automatically or manually.
+
+Manual and policy-triggered stops share one bounded path. On macOS, each candidate is re-enumerated immediately before `TERM`, allowed one second to exit, and revalidated before `KILL`. On Windows, the main window is asked to close, a bounded 500 ms grace period is allowed, and forced termination occurs only after a fresh PID, creation-time, and executable-path match. Results report stopped, already exited, skipped because identity changed or was uncertain, failed, and remaining targets. This reduces PID-reuse risk but cannot eliminate the check-to-use race inherent in polling shell tools.
+
+## Network-state behavior
+
+Every platform now represents VPN, internet, DNS, routing, protection, and connection-quality observations with an explicit status, source, reason code, observation time, freshness window, and generation. Statuses distinguish `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, and `NOT_IMPLEMENTED`. Internet, DNS, routing, protection, and quality are explicitly deferred, not reported as healthy.
+
+The macOS legacy signal checks connected `scutil --nc` services, active `utun` interfaces in `scutil --nwi`, then selected tunnel routes. The Windows legacy signal checks connected `Get-VpnConnection` profiles, named active adapters, then `Win32_NetworkAdapter`. A positive result is a `CANDIDATE`, not `VERIFIED`; tunnel verification is deferred to Phase 04. An absent, failed, unknown, or stale legacy observation preserves the existing policy of stopping only confirmed Claude targets. It does not block network traffic, enforce a route, or protect other applications.
+
+Slow diagnostics have a bounded single-flight scheduling contract, but Phase 03 starts no diagnostic worker and performs no internet, DNS, public-IP, quality, or firewall probe. Details are in [Architecture](docs/ARCHITECTURE.md).
 
 ## Requirements and support status
 
-Intended compatibility is macOS with the included Bash 3.2 and Windows 10/11 with Windows PowerShell 5.1. The monitor also needs the platform commands it invokes (`scutil`, `netstat`, `systemsetup`, and `pgrep` on macOS; supported networking cmdlets and CIM on Windows). Time-zone changes can request administrator credentials/UAC.
+Intended compatibility is macOS with the included Bash 3.2 and Windows 10/11 with Windows PowerShell 5.1. The monitor also needs the platform commands it invokes (`ps`, `scutil`, `netstat`, `systemsetup`, `codesign`, and `/usr/libexec/PlistBuddy` on macOS; supported networking cmdlets and CIM on Windows). Time-zone changes can request administrator credentials/UAC.
 
 The only host validated in Phase 01 was macOS 27.2.1 on Apple silicon (`arm64`) with `/bin/bash` 3.2.57. Windows execution, Intel macOS execution, and GitHub Actions execution are not established by local inspection; see [docs/TESTING.md](docs/TESTING.md).
 

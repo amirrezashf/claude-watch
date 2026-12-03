@@ -18,8 +18,8 @@ Reviewed 2026-12-03: fork `70b75fce94bd1f3523403db020820510e54b597e`; upstream `
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 01 | Repository audit, foundation, deterministic non-destructive tests and documentation | Complete: local macOS checks and CI run 47115139524 passed; Windows validation intentionally out of scope |
-| 02 | Conservative process identification and verified termination | Not started |
-| 03 | Structured network-state architecture | Not started |
+| 02 | Conservative process identification and verified termination | Complete implementation: macOS checks passed; Windows fixture execution remains explicitly NOT RUN in the current scope |
+| 03 | Structured network-state architecture | Complete implementation: structured cross-platform observation/policy contract, freshness and generation guards, and deferred diagnostic scheduler; macOS Bash checks passed locally, Windows execution remains explicitly NOT RUN in the current scope |
 | 04 | VPN and routing verification | Not started |
 | 05 | Bounded connectivity diagnostics | Not started |
 | 06 | Enforcement feasibility and validation plan | Not started |

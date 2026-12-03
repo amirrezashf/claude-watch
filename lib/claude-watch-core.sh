@@ -77,3 +77,268 @@ claude_watch_signal_pids() {
 $pids
 EOF
 }
+
+# Process records use a pipe-separated, internal-only format:
+# pid|ppid|lstart|executable|role.  `ps` supplies the executable path rather
+# than arguments, so arbitrary command-line text never enters identification.
+claude_watch_macos_path_role() {
+    local executable="$1"
+
+    case "$executable" in
+        */Contents/MacOS/Claude) printf 'desktop' ;;
+        */Contents/Frameworks/Claude\ Helper.app/Contents/MacOS/Claude\ Helper) printf 'helper' ;;
+        */Contents/Frameworks/Claude\ Helper\ \(Renderer\).app/Contents/MacOS/Claude\ Helper\ \(Renderer\)) printf 'helper' ;;
+        */Contents/Frameworks/Claude\ Helper\ \(GPU\).app/Contents/MacOS/Claude\ Helper\ \(GPU\)) printf 'helper' ;;
+        */Contents/Frameworks/Claude\ Helper\ \(Plugin\).app/Contents/MacOS/Claude\ Helper\ \(Plugin\)) printf 'helper' ;;
+        *) printf 'none' ;;
+    esac
+}
+
+claude_watch_macos_bundle_from_executable() {
+    local executable="$1"
+
+    case "$executable" in
+        */Contents/MacOS/Claude)
+            printf '%s' "${executable%/Contents/MacOS/Claude}"
+            ;;
+        */Contents/Frameworks/Claude\ Helper.app/Contents/MacOS/Claude\ Helper)
+            printf '%s' "${executable%/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper}"
+            ;;
+        */Contents/Frameworks/Claude\ Helper\ \(Renderer\).app/Contents/MacOS/Claude\ Helper\ \(Renderer\))
+            printf '%s' "${executable%/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)}"
+            ;;
+        */Contents/Frameworks/Claude\ Helper\ \(GPU\).app/Contents/MacOS/Claude\ Helper\ \(GPU\))
+            printf '%s' "${executable%/Contents/Frameworks/Claude Helper (GPU).app/Contents/MacOS/Claude Helper (GPU)}"
+            ;;
+        */Contents/Frameworks/Claude\ Helper\ \(Plugin\).app/Contents/MacOS/Claude\ Helper\ \(Plugin\))
+            printf '%s' "${executable%/Contents/Frameworks/Claude Helper (Plugin).app/Contents/MacOS/Claude Helper (Plugin)}"
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+claude_watch_record_field() {
+    local record="$1"
+    local field="$2"
+
+    printf '%s\n' "$record" | awk -F '|' -v field="$field" '{ print $field }'
+}
+
+claude_watch_record_in_list() {
+    local record="$1"
+    local records="$2"
+
+    printf '%s\n' "$records" | grep -F -x -- "$record" >/dev/null 2>&1
+}
+
+claude_watch_count_records() {
+    local records="$1"
+
+    if [[ -z "$records" ]]; then
+        printf '0'
+    else
+        printf '%s\n' "$records" | awk 'NF { count++ } END { print count + 0 }'
+    fi
+}
+
+# Network observations are an internal, pipe-separated contract:
+# kind|status|source|reason-code|observed-monotonic-ms|valid-for-ms|generation
+#
+# They intentionally contain no command output.  Callers retain diagnostics
+# separately so that implementation details never become terminal claims.
+claude_watch_network_kind_is_valid() {
+    case "$1" in
+        vpn|internet|dns|routing|protection|quality) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+claude_watch_network_status_is_valid() {
+    case "$1" in
+        UNKNOWN|CANDIDATE|VERIFIED|ABSENT|ERROR|STALE|NOT_IMPLEMENTED) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+claude_watch_network_safe_token() {
+    [[ "$1" =~ ^[A-Za-z0-9_.:-]+$ ]]
+}
+
+claude_watch_network_nonnegative_integer() {
+    [[ "$1" =~ ^[0-9]+$ ]]
+}
+
+claude_watch_network_observation_create() {
+    local kind="$1"
+    local status="$2"
+    local source="$3"
+    local reason="$4"
+    local observed_at="$5"
+    local valid_for="$6"
+    local generation="$7"
+
+    claude_watch_network_kind_is_valid "$kind" || return 1
+    claude_watch_network_status_is_valid "$status" || return 1
+    claude_watch_network_safe_token "$source" || return 1
+    claude_watch_network_safe_token "$reason" || return 1
+    claude_watch_network_nonnegative_integer "$observed_at" || return 1
+    claude_watch_network_nonnegative_integer "$valid_for" || return 1
+    claude_watch_network_nonnegative_integer "$generation" || return 1
+
+    printf '%s|%s|%s|%s|%s|%s|%s' \
+        "$kind" "$status" "$source" "$reason" "$observed_at" "$valid_for" "$generation"
+}
+
+claude_watch_network_observation_field() {
+    local record="$1"
+    local field="$2"
+
+    [[ "$field" =~ ^[1-7]$ ]] || return 1
+    printf '%s\n' "$record" | awk -F '|' -v field="$field" 'NF == 7 { print $field }'
+}
+
+claude_watch_network_observation_is_valid() {
+    local record="$1"
+    local kind status source reason observed_at valid_for generation
+
+    kind=$(claude_watch_network_observation_field "$record" 1) || return 1
+    status=$(claude_watch_network_observation_field "$record" 2) || return 1
+    source=$(claude_watch_network_observation_field "$record" 3) || return 1
+    reason=$(claude_watch_network_observation_field "$record" 4) || return 1
+    observed_at=$(claude_watch_network_observation_field "$record" 5) || return 1
+    valid_for=$(claude_watch_network_observation_field "$record" 6) || return 1
+    generation=$(claude_watch_network_observation_field "$record" 7) || return 1
+
+    claude_watch_network_kind_is_valid "$kind" &&
+        claude_watch_network_status_is_valid "$status" &&
+        claude_watch_network_safe_token "$source" &&
+        claude_watch_network_safe_token "$reason" &&
+        claude_watch_network_nonnegative_integer "$observed_at" &&
+        claude_watch_network_nonnegative_integer "$valid_for" &&
+        claude_watch_network_nonnegative_integer "$generation"
+}
+
+claude_watch_network_observation_is_fresh() {
+    local record="$1"
+    local now="$2"
+    local expected_generation="$3"
+    local observed_at valid_for generation
+
+    claude_watch_network_observation_is_valid "$record" || return 1
+    claude_watch_network_nonnegative_integer "$now" || return 1
+    claude_watch_network_nonnegative_integer "$expected_generation" || return 1
+    observed_at=$(claude_watch_network_observation_field "$record" 5)
+    valid_for=$(claude_watch_network_observation_field "$record" 6)
+    generation=$(claude_watch_network_observation_field "$record" 7)
+
+    [[ "$generation" == "$expected_generation" ]] || return 1
+    (( now >= observed_at )) || return 1
+    (( now - observed_at <= valid_for ))
+}
+
+claude_watch_network_effective_status() {
+    local record="$1"
+    local now="$2"
+    local expected_generation="$3"
+    local status
+
+    if ! claude_watch_network_observation_is_fresh "$record" "$now" "$expected_generation"; then
+        printf 'STALE'
+        return 0
+    fi
+
+    status=$(claude_watch_network_observation_field "$record" 2) || return 1
+    printf '%s' "$status"
+}
+
+# The Phase 03 policy is deliberately fail-closed only for the existing local
+# process-stop behavior.  It does not claim or perform network enforcement.
+claude_watch_network_policy_evaluate() {
+    local vpn_observation="$1"
+    local now="$2"
+    local generation="$3"
+    local vpn_status
+
+    vpn_status=$(claude_watch_network_effective_status "$vpn_observation" "$now" "$generation") || return 1
+    case "$vpn_status" in
+        CANDIDATE) printf 'allow-process|legacy-vpn-candidate' ;;
+        VERIFIED) printf 'allow-process|verified-vpn' ;;
+        ABSENT) printf 'stop-process|legacy-vpn-absent' ;;
+        ERROR) printf 'stop-process|legacy-vpn-error' ;;
+        STALE) printf 'stop-process|legacy-vpn-stale' ;;
+        UNKNOWN|NOT_IMPLEMENTED) printf 'stop-process|legacy-vpn-unknown' ;;
+        *) return 1 ;;
+    esac
+}
+
+claude_watch_network_is_positive_vpn() {
+    local vpn_observation="$1"
+    local now="$2"
+    local generation="$3"
+    local status
+
+    status=$(claude_watch_network_effective_status "$vpn_observation" "$now" "$generation") || return 1
+    [[ "$status" == CANDIDATE || "$status" == VERIFIED ]]
+}
+
+# Diagnostic scheduling is a deterministic state machine.  Phase 03 does not
+# launch diagnostic workers or probes; later phases must use this contract so a
+# single bounded worker cannot delay the synchronous safety observation.
+# record: state|last-started-ms|active-generation|active-started-ms
+claude_watch_diagnostic_schedule_new() {
+    printf 'idle|-1|-1|-1'
+}
+
+claude_watch_diagnostic_schedule_start() {
+    local record="$1"
+    local now="$2"
+    local generation="$3"
+    local interval="$4"
+    local state last_started active_generation active_started
+
+    IFS='|' read -r state last_started active_generation active_started <<EOF
+$record
+EOF
+    claude_watch_network_nonnegative_integer "$now" || return 1
+    claude_watch_network_nonnegative_integer "$generation" || return 1
+    claude_watch_network_nonnegative_integer "$interval" || return 1
+    [[ "$state" == idle || "$state" == running ]] || return 1
+    [[ "$last_started" == -1 || "$last_started" =~ ^[0-9]+$ ]] || return 1
+
+    [[ "$state" == idle ]] || return 1
+    if [[ "$last_started" != -1 ]] && (( now < last_started || now - last_started < interval )); then
+        return 1
+    fi
+    printf 'running|%s|%s|%s' "$now" "$generation" "$now"
+}
+
+claude_watch_diagnostic_schedule_complete() {
+    local record="$1"
+    local now="$2"
+    local result_generation="$3"
+    local timeout="$4"
+    local state last_started active_generation active_started
+
+    IFS='|' read -r state last_started active_generation active_started <<EOF
+$record
+EOF
+    claude_watch_network_nonnegative_integer "$now" || return 1
+    claude_watch_network_nonnegative_integer "$result_generation" || return 1
+    claude_watch_network_nonnegative_integer "$timeout" || return 1
+    [[ "$state" == running && "$active_generation" =~ ^[0-9]+$ && "$active_started" =~ ^[0-9]+$ ]] || return 1
+    [[ "$active_generation" == "$result_generation" ]] || return 1
+    (( now >= active_started && now - active_started <= timeout )) || return 1
+    printf 'idle|%s|-1|-1' "$last_started"
+}
+
+claude_watch_diagnostic_schedule_cancel() {
+    local record="$1"
+    local state last_started active_generation active_started
+
+    IFS='|' read -r state last_started active_generation active_started <<EOF
+$record
+EOF
+    [[ "$state" == idle || "$state" == running ]] || return 1
+    [[ "$last_started" == -1 || "$last_started" =~ ^[0-9]+$ ]] || return 1
+    printf 'idle|%s|-1|-1' "$last_started"
+}
