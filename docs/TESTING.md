@@ -12,9 +12,9 @@ All tests must be deterministic and non-destructive. They must not start the int
 | macOS | `bash -n ./claude-watch.sh` | Bash entry-point syntax | PASS locally |
 | macOS | `bash ./tests/bash/test-core.sh` | Fixture parsing, malformed/unavailable output, decisions, mocked termination | PASS locally |
 | macOS | `bash ./claude-watch.sh --self-test` | Existing deterministic state logic | PASS locally |
-| Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1` | Fixture process/VPN states, provider failures, mocked termination | NOT RUN — Windows PowerShell 5.1 unavailable on the Phase 01 host |
-| Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest` | Existing deterministic state logic | NOT RUN — Windows PowerShell 5.1 unavailable on the Phase 01 host |
-| GitHub Actions | Compatibility workflow | macOS Bash and Windows PowerShell checks | NOT RUN — no authorized remote push/CI dispatch |
+| Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1` | Fixture process/VPN states, provider failures, mocked termination | NOT RUN — explicitly outside the current project scope |
+| Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest` | Existing deterministic state logic | NOT RUN — explicitly outside the current project scope |
+| GitHub Actions | Compatibility workflow | macOS Bash checks | Pending remote run |
 
 The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evidence for Intel macOS or Windows.
 
@@ -29,4 +29,4 @@ No third-party test framework is a runtime dependency. Pester and PSScriptAnalyz
 
 ## CI
 
-The single `Compatibility` workflow has explicit `contents: read` permission and five-minute job limits. The macOS job is pinned to `macos-13` to exercise the system Bash 3.2 line and runs syntax, fixtures, and self-test. The Windows job explicitly invokes `powershell` (Windows PowerShell rather than `pwsh`), then runs fixtures and self-test. Runner availability and results must be checked from an actual workflow run.
+The single `Compatibility` workflow has explicit `contents: read` permission and a five-minute job limit. The macOS job is pinned to `macos-13` to exercise the system Bash 3.2 line and runs syntax, fixtures, and self-test. Windows fixture tests remain in the repository but are intentionally not scheduled. Runner availability and results must be checked from an actual workflow run.

@@ -24,17 +24,3 @@ jobs:
           bash -n ./claude-watch.sh
           bash ./tests/bash/test-core.sh
           bash ./claude-watch.sh --self-test
-
-  windows-powershell:
-    runs-on: windows-latest
-    timeout-minutes: 5
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Run Windows PowerShell 5.1 fixture tests and self-test
-        shell: powershell
-        run: |
-          $PSVersionTable.PSVersion
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest

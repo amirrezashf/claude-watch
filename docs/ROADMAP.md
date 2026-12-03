@@ -17,7 +17,7 @@ Reviewed 2026-12-03: fork `70b75fce94bd1f3523403db020820510e54b597e`; upstream `
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| 01 | Repository audit, foundation, deterministic non-destructive tests and documentation | Complete locally; Windows/CI evidence pending |
+| 01 | Repository audit, foundation, deterministic non-destructive tests and documentation | macOS complete; CI run pending; Windows validation intentionally out of scope |
 | 02 | Conservative process identification and verified termination | Not started |
 | 03 | Structured network-state architecture | Not started |
 | 04 | VPN and routing verification | Not started |

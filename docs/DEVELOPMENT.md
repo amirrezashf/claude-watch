@@ -15,7 +15,7 @@ bash ./tests/bash/test-core.sh
 bash ./claude-watch.sh --self-test
 ```
 
-On a Windows PowerShell 5.1 host:
+Windows fixture commands are retained for a future, explicitly authorized Windows validation scope. Do not run them under the current project scope:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1
