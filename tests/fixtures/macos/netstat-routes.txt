@@ -1,0 +1,6 @@
+Routing tables
+
+Internet:
+Destination        Gateway            Flags        Netif Expire
+0/1                10.0.0.1           UGSc         utun3
+128/1              10.0.0.1           UGSc         utun3

@@ -6,51 +6,321 @@ param(
     [switch]$NoTimeZone
 )
 
-$RefreshSeconds = 2
+function Get-ClaudeWatchPositiveIntegerSetting {
+    param([string]$Name, [int]$DefaultValue)
+
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ([string]::IsNullOrWhiteSpace($value)) { return $DefaultValue }
+    $parsed = 0
+    if (-not [int]::TryParse($value, [ref]$parsed) -or $parsed -le 0) {
+        throw "$Name must be a positive integer."
+    }
+    return $parsed
+}
+
+$RefreshSeconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_REFRESH_SECONDS' -DefaultValue 2
+$NetworkObservationFreshMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_OBSERVATION_FRESH_MS' -DefaultValue 5000
+$NetworkDiagnosticIntervalMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_DIAGNOSTIC_INTERVAL_MS' -DefaultValue 30000
+$NetworkDiagnosticTimeoutMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_DIAGNOSTIC_TIMEOUT_MS' -DefaultValue 2000
 $RequiredTimeZone = 'Eastern Standard Time'
 $HomeTimeZone = 'Iran Standard Time'
 $VpnAdapterPattern = '(?i)(vpn|wireguard|wintun|openvpn|tailscale|nordlynx|proton|mullvad|anyconnect|globalprotect|fortinet|tap[-_ ]|tun[-_ ])'
+$ClaudeDesktopPackageFamilyName = 'Claude_pzs8sxrjxfjjc'
+$ClaudeDesktopExecutableName = 'Claude.exe'
+$ClaudeTerminationMaxTargets = 16
+$script:ClaudeWatchNetworkClock = New-Object System.Diagnostics.Stopwatch
+$script:ClaudeWatchNetworkClock.Start()
+
+if ($RefreshSeconds -le 0 -or $NetworkObservationFreshMilliseconds -le 0 -or
+    $NetworkDiagnosticIntervalMilliseconds -le 0 -or $NetworkDiagnosticTimeoutMilliseconds -le 0) {
+    throw 'Claude Watch timing configuration values must be positive.'
+}
+
+function Get-ClaudeDesktopInstallLocations {
+    param(
+        [scriptblock]$PackageProvider = { Get-AppxPackage -Name Claude -ErrorAction Stop }
+    )
+
+    try {
+        return @(& $PackageProvider |
+            Where-Object {
+                $_.PackageFamilyName -eq $ClaudeDesktopPackageFamilyName -and
+                -not [string]::IsNullOrWhiteSpace([string]$_.InstallLocation)
+            } |
+            ForEach-Object { ([string]$_.InstallLocation).TrimEnd('\\') } |
+            Sort-Object -Unique)
+    }
+    catch {
+        return @()
+    }
+}
+
+function Test-ClaudeProcessName {
+    param([AllowEmptyString()][string]$Name)
+
+    # This phase deliberately supports only the AppX/MSIX desktop entry point.
+    # Generic runtimes and Electron helpers are not safe Windows targets until
+    # their executable/signing relationship is validated on a Windows host.
+    return ([IO.Path]::GetFileNameWithoutExtension($Name) -ieq 'Claude')
+}
 
 function Test-ClaudeProcess {
     param(
         [Parameter(Mandatory = $true)]
-        $Process
+        $Process,
+
+        [string[]]$ApprovedInstallLocations,
+
+        [int]$CurrentProcessId = $PID
     )
 
-    if ([int]$Process.ProcessId -eq $PID) {
+    if ([int]$Process.ProcessId -eq $CurrentProcessId) {
         return $false
     }
 
-    $processName = [IO.Path]::GetFileNameWithoutExtension([string]$Process.Name)
-    return ($processName -match '(?i)^claude($|[ -])')
+    if (-not (Test-ClaudeProcessName -Name ([string]$Process.Name))) {
+        return $false
+    }
+
+    if ([string]::IsNullOrWhiteSpace([string]$Process.ExecutablePath) -or
+        [string]::IsNullOrWhiteSpace([string]$Process.CreationDate)) {
+        return $false
+    }
+
+    try {
+        $actualPath = [IO.Path]::GetFullPath([string]$Process.ExecutablePath)
+    }
+    catch {
+        return $false
+    }
+
+    foreach ($installLocation in @($ApprovedInstallLocations)) {
+        try {
+            $expectedPath = [IO.Path]::GetFullPath((Join-Path $installLocation $ClaudeDesktopExecutableName))
+            if ([string]::Equals($actualPath, $expectedPath, [StringComparison]::OrdinalIgnoreCase)) {
+                return $true
+            }
+        }
+        catch {}
+    }
+
+    return $false
+}
+
+function Select-ClaudeProcesses {
+    param(
+        [object[]]$Processes,
+        [string[]]$ApprovedInstallLocations,
+        [int]$CurrentProcessId = $PID
+    )
+
+    return @($Processes | Where-Object {
+        Test-ClaudeProcess -Process $_ -ApprovedInstallLocations $ApprovedInstallLocations -CurrentProcessId $CurrentProcessId
+    })
 }
 
 function Get-ClaudeProcesses {
+    param(
+        [scriptblock]$CimProvider = { Get-CimInstance -ClassName Win32_Process -ErrorAction Stop },
+        [scriptblock]$ProcessProvider = { Get-Process -ErrorAction Stop },
+        [scriptblock]$PackageProvider = { Get-AppxPackage -Name Claude -ErrorAction Stop },
+        [int]$CurrentProcessId = $PID
+    )
+
+    $approvedInstallLocations = @(Get-ClaudeDesktopInstallLocations -PackageProvider $PackageProvider)
+    if ($approvedInstallLocations.Count -eq 0) {
+        return @()
+    }
+
     try {
-        return @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop |
-            Where-Object { Test-ClaudeProcess $_ })
+        return @(Select-ClaudeProcesses -Processes @(& $CimProvider) -ApprovedInstallLocations $approvedInstallLocations -CurrentProcessId $CurrentProcessId)
     }
     catch {
-        return @(Get-Process -ErrorAction SilentlyContinue |
-            Where-Object { $_.Id -ne $PID -and $_.ProcessName -match '(?i)^claude($|[ -])' } |
-            ForEach-Object {
+        try {
+            $fallbackProcesses = @(& $ProcessProvider | ForEach-Object {
+                $executablePath = $null
+                $creationDate = $null
+                try { $executablePath = $_.Path } catch {}
+                try { $creationDate = $_.StartTime.ToUniversalTime().ToString('o') } catch {}
                 [pscustomobject]@{
                     ProcessId  = $_.Id
                     Name       = $_.ProcessName
-                    CommandLine = $null
+                    ExecutablePath = $executablePath
+                    CreationDate = $creationDate
                 }
             })
+            return @(Select-ClaudeProcesses -Processes $fallbackProcesses -ApprovedInstallLocations $approvedInstallLocations -CurrentProcessId $CurrentProcessId)
+        }
+        catch {
+            return @()
+        }
     }
+}
+
+function Get-NetworkNowMilliseconds {
+    return [int64]$script:ClaudeWatchNetworkClock.ElapsedMilliseconds
+}
+
+function New-NetworkObservation {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('vpn', 'internet', 'dns', 'routing', 'protection', 'quality')]
+        [string]$Kind,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('UNKNOWN', 'CANDIDATE', 'VERIFIED', 'ABSENT', 'ERROR', 'STALE', 'NOT_IMPLEMENTED')]
+        [string]$Status,
+
+        [Parameter(Mandatory = $true)]
+        [ValidatePattern('^[A-Za-z0-9_.:-]+$')]
+        [string]$Source,
+
+        [Parameter(Mandatory = $true)]
+        [ValidatePattern('^[A-Za-z0-9_.:-]+$')]
+        [string]$ReasonCode,
+
+        [Parameter(Mandatory = $true)]
+        [int64]$ObservedAt,
+
+        [Parameter(Mandatory = $true)]
+        [int64]$ValidFor,
+
+        [Parameter(Mandatory = $true)]
+        [int64]$Generation
+    )
+
+    if ($ObservedAt -lt 0 -or $ValidFor -lt 0 -or $Generation -lt 0) {
+        throw 'Network observation timing and generation values cannot be negative.'
+    }
+
+    return [pscustomobject]@{
+        Kind = $Kind
+        Status = $Status
+        Source = $Source
+        ReasonCode = $ReasonCode
+        ObservedAt = $ObservedAt
+        ValidFor = $ValidFor
+        Generation = $Generation
+    }
+}
+
+function Test-NetworkObservationFresh {
+    param(
+        [Parameter(Mandatory = $true)]$Observation,
+        [Parameter(Mandatory = $true)][int64]$Now,
+        [Parameter(Mandatory = $true)][int64]$Generation
+    )
+
+    if ($null -eq $Observation -or $Now -lt 0 -or $Generation -lt 0) { return $false }
+    foreach ($property in @('Kind', 'Status', 'Source', 'ReasonCode', 'ObservedAt', 'ValidFor', 'Generation')) {
+        if ($null -eq $Observation.PSObject.Properties[$property]) { return $false }
+    }
+    if ($Observation.ObservedAt -lt 0 -or $Observation.ValidFor -lt 0 -or $Observation.Generation -lt 0) { return $false }
+    if ([int64]$Observation.Generation -ne $Generation) { return $false }
+    if ($Now -lt [int64]$Observation.ObservedAt) { return $false }
+    return (($Now - [int64]$Observation.ObservedAt) -le [int64]$Observation.ValidFor)
+}
+
+function Get-NetworkObservationStatus {
+    param(
+        [Parameter(Mandatory = $true)]$Observation,
+        [Parameter(Mandatory = $true)][int64]$Now,
+        [Parameter(Mandatory = $true)][int64]$Generation
+    )
+
+    if (-not (Test-NetworkObservationFresh -Observation $Observation -Now $Now -Generation $Generation)) {
+        return 'STALE'
+    }
+    return [string]$Observation.Status
+}
+
+function Get-NetworkPolicyDecision {
+    param(
+        [Parameter(Mandatory = $true)]$VpnObservation,
+        [Parameter(Mandatory = $true)][int64]$Now,
+        [Parameter(Mandatory = $true)][int64]$Generation
+    )
+
+    $status = Get-NetworkObservationStatus -Observation $VpnObservation -Now $Now -Generation $Generation
+    switch ($status) {
+        'CANDIDATE' { return [pscustomobject]@{ Action = 'AllowProcess'; ReasonCode = 'legacy-vpn-candidate'; Status = $status } }
+        'VERIFIED' { return [pscustomobject]@{ Action = 'AllowProcess'; ReasonCode = 'verified-vpn'; Status = $status } }
+        'ABSENT' { return [pscustomobject]@{ Action = 'StopProcess'; ReasonCode = 'legacy-vpn-absent'; Status = $status } }
+        'ERROR' { return [pscustomobject]@{ Action = 'StopProcess'; ReasonCode = 'legacy-vpn-error'; Status = $status } }
+        'STALE' { return [pscustomobject]@{ Action = 'StopProcess'; ReasonCode = 'legacy-vpn-stale'; Status = $status } }
+        default { return [pscustomobject]@{ Action = 'StopProcess'; ReasonCode = 'legacy-vpn-unknown'; Status = $status } }
+    }
+}
+
+function Test-PositiveVpnObservation {
+    param(
+        [Parameter(Mandatory = $true)]$Observation,
+        [Parameter(Mandatory = $true)][int64]$Now,
+        [Parameter(Mandatory = $true)][int64]$Generation
+    )
+
+    $status = Get-NetworkObservationStatus -Observation $Observation -Now $Now -Generation $Generation
+    return ($status -eq 'CANDIDATE' -or $status -eq 'VERIFIED')
+}
+
+function New-NetworkDiagnosticSchedule {
+    return [pscustomobject]@{
+        State = 'Idle'
+        LastStartedAt = [int64]-1
+        ActiveGeneration = [int64]-1
+        ActiveStartedAt = [int64]-1
+    }
+}
+
+function Start-NetworkDiagnosticSchedule {
+    param(
+        [Parameter(Mandatory = $true)]$Schedule,
+        [Parameter(Mandatory = $true)][int64]$Now,
+        [Parameter(Mandatory = $true)][int64]$Generation,
+        [Parameter(Mandatory = $true)][int64]$Interval
+    )
+
+    if ($Schedule.State -ne 'Idle' -or $Now -lt 0 -or $Generation -lt 0 -or $Interval -le 0) { return $false }
+    if ($Schedule.LastStartedAt -ge 0 -and ($Now -lt $Schedule.LastStartedAt -or ($Now - $Schedule.LastStartedAt) -lt $Interval)) { return $false }
+    $Schedule.State = 'Running'
+    $Schedule.LastStartedAt = $Now
+    $Schedule.ActiveGeneration = $Generation
+    $Schedule.ActiveStartedAt = $Now
+    return $true
+}
+
+function Complete-NetworkDiagnosticSchedule {
+    param(
+        [Parameter(Mandatory = $true)]$Schedule,
+        [Parameter(Mandatory = $true)][int64]$Now,
+        [Parameter(Mandatory = $true)][int64]$Generation,
+        [Parameter(Mandatory = $true)][int64]$Timeout
+    )
+
+    if ($Schedule.State -ne 'Running' -or $Generation -ne $Schedule.ActiveGeneration -or $Timeout -le 0 -or
+        $Now -lt $Schedule.ActiveStartedAt -or ($Now - $Schedule.ActiveStartedAt) -gt $Timeout) { return $false }
+    $Schedule.State = 'Idle'
+    $Schedule.ActiveGeneration = -1
+    $Schedule.ActiveStartedAt = -1
+    return $true
+}
+
+function Stop-NetworkDiagnosticSchedule {
+    param([Parameter(Mandatory = $true)]$Schedule)
+
+    $Schedule.State = 'Idle'
+    $Schedule.ActiveGeneration = -1
+    $Schedule.ActiveStartedAt = -1
 }
 
 function Get-TargetTimeZone {
     param(
-        [AllowNull()][string]$VpnStatus,
+        [bool]$LegacyVpnCandidate,
         [bool]$IranHold = $false,
         [bool]$ClaudeRunning = $false
     )
 
-    if (-not $VpnStatus) {
+    if (-not $LegacyVpnCandidate) {
         return $HomeTimeZone
     }
 
@@ -166,64 +436,263 @@ function Test-VpnAdapter {
     return ($description -match $VpnAdapterPattern)
 }
 
-function Get-VpnStatus {
+function Get-LegacyVpnObservation {
+    param(
+        [Parameter(Mandatory = $true)][int64]$ObservedAt,
+        [Parameter(Mandatory = $true)][int64]$Generation,
+        [scriptblock]$CommandAvailable = { param([string]$Name) [bool](Get-Command -Name $Name -ErrorAction SilentlyContinue) },
+        [scriptblock]$VpnConnectionProvider = {
+            param([bool]$AllUser)
+            if ($AllUser) { Get-VpnConnection -AllUserConnection -ErrorAction Stop }
+            else { Get-VpnConnection -ErrorAction Stop }
+        },
+        [scriptblock]$NetAdapterProvider = { Get-NetAdapter -ErrorAction Stop },
+        [scriptblock]$CimAdapterProvider = { Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction Stop }
+    )
+
+    $failures = @()
+    $sourcesAttempted = 0
     $vpnNames = @()
+    $vpnCommandAvailable = $false
 
-    if (Get-Command -Name Get-VpnConnection -ErrorAction SilentlyContinue) {
+    try { $vpnCommandAvailable = [bool](& $CommandAvailable 'Get-VpnConnection') }
+    catch { $failures += 'vpn-command-availability-failed' }
+    if ($vpnCommandAvailable) {
         try {
-            $vpnNames += @(Get-VpnConnection -ErrorAction Stop |
-                Where-Object { $_.ConnectionStatus -eq 'Connected' } |
-                ForEach-Object { $_.Name })
+            $sourcesAttempted++
+            foreach ($connection in @(& $VpnConnectionProvider $false)) {
+                if ($null -eq $connection.PSObject.Properties['ConnectionStatus'] -or $null -eq $connection.PSObject.Properties['Name']) {
+                    $failures += 'vpn-output-malformed'
+                    continue
+                }
+                if ($connection.ConnectionStatus -eq 'Connected' -and -not [string]::IsNullOrWhiteSpace([string]$connection.Name)) {
+                    $vpnNames += [string]$connection.Name
+                }
+            }
         }
-        catch {}
+        catch { $failures += 'vpn-current-user-command-failed' }
 
         try {
-            $vpnNames += @(Get-VpnConnection -AllUserConnection -ErrorAction Stop |
-                Where-Object { $_.ConnectionStatus -eq 'Connected' } |
-                ForEach-Object { $_.Name })
+            $sourcesAttempted++
+            foreach ($connection in @(& $VpnConnectionProvider $true)) {
+                if ($null -eq $connection.PSObject.Properties['ConnectionStatus'] -or $null -eq $connection.PSObject.Properties['Name']) {
+                    $failures += 'vpn-output-malformed'
+                    continue
+                }
+                if ($connection.ConnectionStatus -eq 'Connected' -and -not [string]::IsNullOrWhiteSpace([string]$connection.Name)) {
+                    $vpnNames += [string]$connection.Name
+                }
+            }
         }
-        catch {}
+        catch { $failures += 'vpn-all-user-command-failed' }
     }
 
     $vpnNames = @($vpnNames | Where-Object { $_ } | Sort-Object -Unique)
     if ($vpnNames.Count -gt 0) {
-        return 'Connected: {0}' -f ($vpnNames -join ', ')
+        return New-NetworkObservation -Kind vpn -Status CANDIDATE -Source Get-VpnConnection -ReasonCode legacy-profile-connected -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
     }
 
-    if (Get-Command -Name Get-NetAdapter -ErrorAction SilentlyContinue) {
+    $adapterCommandAvailable = $false
+    try { $adapterCommandAvailable = [bool](& $CommandAvailable 'Get-NetAdapter') }
+    catch { $failures += 'adapter-command-availability-failed' }
+    if ($adapterCommandAvailable) {
         try {
-            $adapters = @(Get-NetAdapter -ErrorAction Stop |
+            $sourcesAttempted++
+            $adapters = @(& $NetAdapterProvider |
                 Where-Object { $_.Status -eq 'Up' -and (Test-VpnAdapter $_) })
             if ($adapters.Count -gt 0) {
-                return 'Connected (active adapter: {0})' -f (($adapters.Name | Sort-Object -Unique) -join ', ')
+                return New-NetworkObservation -Kind vpn -Status CANDIDATE -Source Get-NetAdapter -ReasonCode legacy-adapter-present -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
             }
         }
-        catch {}
+        catch { $failures += 'adapter-command-failed' }
     }
 
     try {
-        $adapters = @(Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction Stop |
+        $sourcesAttempted++
+        $adapters = @(& $CimAdapterProvider |
             Where-Object { $_.NetConnectionStatus -eq 2 -and (Test-VpnAdapter $_) })
         if ($adapters.Count -gt 0) {
-            return 'Connected (active adapter: {0})' -f (($adapters.Name | Sort-Object -Unique) -join ', ')
+            return New-NetworkObservation -Kind vpn -Status CANDIDATE -Source Win32_NetworkAdapter -ReasonCode legacy-cim-adapter-present -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
         }
     }
-    catch {}
+    catch { $failures += 'cim-adapter-command-failed' }
 
+    if ($failures.Count -gt 0) {
+        return New-NetworkObservation -Kind vpn -Status ERROR -Source legacy-vpn -ReasonCode legacy-command-failed -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
+    }
+    if ($sourcesAttempted -eq 0) {
+        return New-NetworkObservation -Kind vpn -Status UNKNOWN -Source legacy-vpn -ReasonCode legacy-sources-unavailable -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
+    }
+    return New-NetworkObservation -Kind vpn -Status ABSENT -Source legacy-vpn -ReasonCode legacy-no-candidate -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
+}
+
+function Get-NetworkState {
+    param(
+        [Parameter(Mandatory = $true)][int64]$ObservedAt,
+        [Parameter(Mandatory = $true)][int64]$Generation,
+        [scriptblock]$CommandAvailable = { param([string]$Name) [bool](Get-Command -Name $Name -ErrorAction SilentlyContinue) },
+        [scriptblock]$VpnConnectionProvider = { param([bool]$AllUser) if ($AllUser) { Get-VpnConnection -AllUserConnection -ErrorAction Stop } else { Get-VpnConnection -ErrorAction Stop } },
+        [scriptblock]$NetAdapterProvider = { Get-NetAdapter -ErrorAction Stop },
+        [scriptblock]$CimAdapterProvider = { Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction Stop }
+    )
+
+    return [pscustomobject]@{
+        Vpn = (Get-LegacyVpnObservation -ObservedAt $ObservedAt -Generation $Generation -CommandAvailable $CommandAvailable -VpnConnectionProvider $VpnConnectionProvider -NetAdapterProvider $NetAdapterProvider -CimAdapterProvider $CimAdapterProvider)
+        Internet = (New-NetworkObservation -Kind internet -Status NOT_IMPLEMENTED -Source phase-05 -ReasonCode deferred-phase-05 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
+        Dns = (New-NetworkObservation -Kind dns -Status NOT_IMPLEMENTED -Source phase-09 -ReasonCode deferred-phase-09 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
+        Routing = (New-NetworkObservation -Kind routing -Status NOT_IMPLEMENTED -Source phase-04 -ReasonCode deferred-phase-04 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
+        Protection = (New-NetworkObservation -Kind protection -Status NOT_IMPLEMENTED -Source phase-07 -ReasonCode deferred-phase-07 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
+        Quality = (New-NetworkObservation -Kind quality -Status NOT_IMPLEMENTED -Source phase-11 -ReasonCode deferred-phase-11 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
+    }
+}
+
+# Compatibility shim. New monitor code consumes observations and policy rather
+# than this collapsed result; callers cannot mistake a candidate for verified.
+function Get-VpnStatus {
+    param(
+        [scriptblock]$CommandAvailable = { param([string]$Name) [bool](Get-Command -Name $Name -ErrorAction SilentlyContinue) },
+        [scriptblock]$VpnConnectionProvider = { param([bool]$AllUser) if ($AllUser) { Get-VpnConnection -AllUserConnection -ErrorAction Stop } else { Get-VpnConnection -ErrorAction Stop } },
+        [scriptblock]$NetAdapterProvider = { Get-NetAdapter -ErrorAction Stop },
+        [scriptblock]$CimAdapterProvider = { Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction Stop }
+    )
+
+    $now = Get-NetworkNowMilliseconds
+    $observation = Get-LegacyVpnObservation -ObservedAt $now -Generation 0 -CommandAvailable $CommandAvailable -VpnConnectionProvider $VpnConnectionProvider -NetAdapterProvider $NetAdapterProvider -CimAdapterProvider $CimAdapterProvider
+    if (Test-PositiveVpnObservation -Observation $observation -Now $now -Generation 0) {
+        return 'Legacy VPN candidate detected (not verified)'
+    }
     return $null
 }
 
+function Test-ClaudeProcessIdentity {
+    param(
+        [Parameter(Mandatory = $true)]$Expected,
+        [Parameter(Mandatory = $true)]$Actual
+    )
+
+    return ([int]$Expected.ProcessId -eq [int]$Actual.ProcessId) -and
+        ([string]$Expected.CreationDate -eq [string]$Actual.CreationDate) -and
+        [string]::Equals([string]$Expected.ExecutablePath, [string]$Actual.ExecutablePath, [StringComparison]::OrdinalIgnoreCase)
+}
+
 function Stop-ClaudeProcesses {
-    foreach ($attempt in 1..2) {
-        $processes = @(Get-ClaudeProcesses)
-        foreach ($process in $processes) {
-            Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+    param(
+        [scriptblock]$ProcessProvider = { Get-ClaudeProcesses },
+        [scriptblock]$GracefulStopProvider = {
+            param($Process)
+            $liveProcess = Get-Process -Id $Process.ProcessId -ErrorAction Stop
+            if ($liveProcess.HasExited -or $liveProcess.MainWindowHandle -eq 0) {
+                return $false
+            }
+            return [bool]$liveProcess.CloseMainWindow()
+        },
+        [scriptblock]$ForcedStopProvider = {
+            param($Process)
+            Stop-Process -Id $Process.ProcessId -Force -ErrorAction Stop
+            return $true
+        },
+        [scriptblock]$SleepProvider = { Start-Sleep -Milliseconds 500 }
+    )
+
+    $targets = @(& $ProcessProvider)
+    $targetsToProcess = @($targets | Select-Object -First $ClaudeTerminationMaxTargets)
+    $requested = @()
+    $forced = @()
+    $stopped = 0
+    $alreadyExited = 0
+    $skippedUncertain = [Math]::Max(0, $targets.Count - $targetsToProcess.Count)
+    $failed = 0
+
+    foreach ($target in $targetsToProcess) {
+        $sameIdentity = @(& $ProcessProvider | Where-Object {
+            Test-ClaudeProcessIdentity -Expected $target -Actual $_
+        })
+        if ($sameIdentity.Count -eq 0) {
+            $skippedUncertain++
+            continue
         }
 
-        if ($attempt -eq 1 -and $processes.Count -gt 0) {
-            Start-Sleep -Milliseconds 300
+        try {
+            if (& $GracefulStopProvider $target) {
+                $requested += $target
+            }
+            else {
+                $failed++
+            }
+        }
+        catch {
+            $failed++
         }
     }
+
+    if ($requested.Count -gt 0) {
+        & $SleepProvider
+    }
+
+    foreach ($target in $requested) {
+        $sameProcessId = @(& $ProcessProvider | Where-Object { [int]$_.ProcessId -eq [int]$target.ProcessId })
+        $sameIdentity = @($sameProcessId | Where-Object {
+            Test-ClaudeProcessIdentity -Expected $target -Actual $_
+        })
+        if ($sameIdentity.Count -eq 0) {
+            if ($sameProcessId.Count -gt 0) {
+                $skippedUncertain++
+            }
+            else {
+                $stopped++
+            }
+            continue
+        }
+
+        try {
+            if (& $ForcedStopProvider $target) {
+                $forced += $target
+            }
+            else {
+                $failed++
+            }
+        }
+        catch {
+            $failed++
+        }
+    }
+
+    if ($forced.Count -gt 0) {
+        & $SleepProvider
+    }
+
+    foreach ($target in $forced) {
+        $sameProcessId = @(& $ProcessProvider | Where-Object { [int]$_.ProcessId -eq [int]$target.ProcessId })
+        $sameIdentity = @($sameProcessId | Where-Object {
+            Test-ClaudeProcessIdentity -Expected $target -Actual $_
+        })
+        if ($sameIdentity.Count -gt 0) {
+            $failed++
+        }
+        elseif ($sameProcessId.Count -gt 0) {
+            $skippedUncertain++
+        }
+        else {
+            $stopped++
+        }
+    }
+
+    $remaining = @(& $ProcessProvider).Count
+    return [pscustomobject]@{
+        TargetCount = $targets.Count
+        Stopped = $stopped
+        AlreadyExited = $alreadyExited
+        SkippedUncertain = $skippedUncertain
+        Failed = $failed
+        Remaining = $remaining
+    }
+}
+
+function Format-ClaudeTerminationResult {
+    param([Parameter(Mandatory = $true)]$Result)
+
+    return ('targets={0} stopped={1} already-exited={2} skipped-uncertain={3} failed={4} remaining={5}' -f
+        $Result.TargetCount, $Result.Stopped, $Result.AlreadyExited, $Result.SkippedUncertain, $Result.Failed, $Result.Remaining)
 }
 
 function Write-StatusLine {
@@ -245,7 +714,8 @@ function Write-StatusLine {
 function Show-Status {
     param(
         [object[]]$ClaudeProcesses,
-        [string]$VpnStatus,
+        [Parameter(Mandatory = $true)]$VpnObservation,
+        [Parameter(Mandatory = $true)]$NetworkPolicy,
         [bool]$AutoKilled,
         [string]$AutoKillReason,
         [string]$CurrentTimeZone,
@@ -258,6 +728,7 @@ function Show-Status {
     )
 
     [Console]::SetCursorPosition(0, 0)
+    $vpnCandidate = ($NetworkPolicy.Action -eq 'AllowProcess')
     Write-StatusLine 'Claude Watch - Windows' Cyan
     Write-StatusLine ('Updated: {0:yyyy-MM-dd HH:mm:ss}  |  Refresh: {1}s' -f (Get-Date), $RefreshSeconds)
     Write-StatusLine ''
@@ -265,7 +736,7 @@ function Show-Status {
     if ($ClaudeProcesses.Count -eq 0) {
         Write-StatusLine 'No Claude processes are running.' Green
     }
-    elseif ($VpnStatus -and ((-not $TimeZoneEnforced) -or $CurrentTimeZone -eq $RequiredTimeZone)) {
+    elseif ($vpnCandidate -and ((-not $TimeZoneEnforced) -or $CurrentTimeZone -eq $RequiredTimeZone)) {
         Write-StatusLine ('CLAUDE IS RUNNING: {0} process(es)' -f $ClaudeProcesses.Count) Yellow
     }
     else {
@@ -279,9 +750,17 @@ function Show-Status {
         Write-StatusLine ''
     }
 
+    Write-StatusLine 'PROCESS IDENTITY: only verified AppX Claude.exe targets may be stopped; unknown variants are excluded.' Yellow
+
     Write-StatusLine ''
-    if ($VpnStatus) {
-        Write-StatusLine ('VPN: {0}' -f $VpnStatus) Green
+    if ($vpnCandidate) {
+        Write-StatusLine ('VPN: Legacy candidate ({0}) - not verified; no network enforcement' -f $VpnObservation.Source) Yellow
+    }
+    elseif ($NetworkPolicy.Status -eq 'ERROR') {
+        Write-StatusLine 'VPN: Legacy detection error - Claude process stop is armed; no network enforcement' Red
+    }
+    elseif ($NetworkPolicy.Status -eq 'STALE') {
+        Write-StatusLine 'VPN: Stale observation - Claude process stop is armed; no network enforcement' Red
     }
     else {
         Write-StatusLine 'VPN: Not connected - Claude auto-kill is armed' Red
@@ -306,25 +785,25 @@ function Show-Status {
             Write-StatusLine 'Time zone change failed. Claude remains blocked; press [T] to retry.' Red
         }
     }
-    elseif ($VpnStatus -and $TimeZoneEnforced -and $IranHold -and $TimeZoneSynced -and $ClaudeProcesses.Count -eq 0) {
+    elseif ($vpnCandidate -and $TimeZoneEnforced -and $IranHold -and $TimeZoneSynced -and $ClaudeProcesses.Count -eq 0) {
         Write-StatusLine 'STANDBY: Iran time is restored. Press [T] to prepare New York before opening Claude.' Yellow
     }
-    elseif ($VpnStatus -and -not $TimeZoneEnforced) {
-        Write-StatusLine 'READY: VPN confirmed. Time-zone protection is disabled. You can open Claude.' Green
+    elseif ($vpnCandidate -and -not $TimeZoneEnforced) {
+        Write-StatusLine 'READY: Legacy VPN candidate detected. Tunnel connectivity is not verified.' Yellow
     }
-    elseif ($VpnStatus -and $CurrentTimeZone -eq $RequiredTimeZone) {
+    elseif ($vpnCandidate -and $CurrentTimeZone -eq $RequiredTimeZone) {
         if ($TimeZoneChangedTo -eq $RequiredTimeZone) {
             Write-StatusLine 'READY: Time zone changed to New York. You can open Claude now.' Green
         }
         else {
-            Write-StatusLine 'READY: VPN and New York time zone confirmed. You can open Claude.' Green
+            Write-StatusLine 'READY: Legacy VPN candidate and New York time zone observed. Tunnel connectivity is not verified.' Yellow
         }
     }
-    elseif (-not $VpnStatus -and -not $TimeZoneEnforced) {
-        Write-StatusLine 'SAFE: VPN is disconnected. Claude remains blocked.' Red
+    elseif (-not $vpnCandidate -and -not $TimeZoneEnforced) {
+        Write-StatusLine 'PROCESS POLICY: Legacy VPN evidence is not positive. Claude is stopped; network traffic is not blocked.' Red
     }
-    elseif (-not $VpnStatus -and $TimeZoneSynced) {
-        Write-StatusLine 'SAFE: Time zone is Tehran. Claude remains blocked until VPN connects.' Red
+    elseif (-not $vpnCandidate -and $TimeZoneSynced) {
+        Write-StatusLine 'PROCESS POLICY: Tehran time is restored; Claude is stopped until a legacy VPN candidate appears.' Red
     }
     else {
         Write-StatusLine ''
@@ -341,25 +820,38 @@ function Show-Status {
 }
 
 function Invoke-SelfTest {
+    $networkSample = New-NetworkObservation -Kind vpn -Status CANDIDATE -Source self-test -ReasonCode legacy-profile-connected -ObservedAt 100 -ValidFor 50 -Generation 1
+    if ((Get-NetworkObservationStatus -Observation $networkSample -Now 120 -Generation 1) -ne 'CANDIDATE') { throw 'Fresh network observation failed.' }
+    if ((Get-NetworkObservationStatus -Observation $networkSample -Now 151 -Generation 1) -ne 'STALE') { throw 'Expired network observation failed.' }
+    if ((Get-NetworkPolicyDecision -VpnObservation $networkSample -Now 120 -Generation 1).Action -ne 'AllowProcess') { throw 'Network policy candidate transition failed.' }
+    $diagnosticSchedule = New-NetworkDiagnosticSchedule
+    if (-not (Start-NetworkDiagnosticSchedule -Schedule $diagnosticSchedule -Now 100 -Generation 1 -Interval 50)) { throw 'Diagnostic schedule start failed.' }
+    if (Complete-NetworkDiagnosticSchedule -Schedule $diagnosticSchedule -Now 151 -Generation 1 -Timeout 50) { throw 'Diagnostic timeout was accepted.' }
+    if (-not (Complete-NetworkDiagnosticSchedule -Schedule $diagnosticSchedule -Now 120 -Generation 1 -Timeout 50)) { throw 'Diagnostic completion failed.' }
+
     $claudeSample = [pscustomobject]@{
         ProcessId  = 10001
         Name       = 'Claude.exe'
-        CommandLine = 'C:\Program Files\Claude\Claude.exe'
+        ExecutablePath = 'C:\Program Files\WindowsApps\Claude_1.0.0.0_x64__pzs8sxrjxfjjc\Claude.exe'
+        CreationDate = '20261203160000.000000+000'
     }
     $commandSample = [pscustomobject]@{
         ProcessId  = 10002
         Name       = 'node.exe'
-        CommandLine = 'node.exe C:\tools\claude-helper.js'
+        ExecutablePath = 'C:\tools\node.exe'
+        CreationDate = '20261203160000.000000+000'
     }
     $helperSample = [pscustomobject]@{
         ProcessId  = 10004
         Name       = 'Claude Helper.exe'
-        CommandLine = 'C:\Program Files\Claude\Claude Helper.exe'
+        ExecutablePath = 'C:\Program Files\WindowsApps\Claude_1.0.0.0_x64__pzs8sxrjxfjjc\Claude Helper.exe'
+        CreationDate = '20261203160000.000000+000'
     }
     $otherSample = [pscustomobject]@{
         ProcessId  = 10003
         Name       = 'notepad.exe'
-        CommandLine = 'notepad.exe'
+        ExecutablePath = 'C:\Windows\notepad.exe'
+        CreationDate = '20261203160000.000000+000'
     }
     $vpnSample = [pscustomobject]@{
         Name                 = 'WireGuard Tunnel'
@@ -370,25 +862,21 @@ function Invoke-SelfTest {
         InterfaceDescription = 'Intel Ethernet Controller'
     }
 
-    if (-not (Test-ClaudeProcess $claudeSample)) { throw 'Claude name detection failed.' }
-    if (Test-ClaudeProcess $commandSample) { throw 'Command-line false-positive rejection failed.' }
-    if (-not (Test-ClaudeProcess $helperSample)) { throw 'Claude helper detection failed.' }
-    if (Test-ClaudeProcess $otherSample) { throw 'Unrelated process detection failed.' }
+    $sampleInstallLocation = 'C:\Program Files\WindowsApps\Claude_1.0.0.0_x64__pzs8sxrjxfjjc'
+    if (-not (Test-ClaudeProcess -Process $claudeSample -ApprovedInstallLocations @($sampleInstallLocation))) { throw 'Verified desktop identity detection failed.' }
+    if (Test-ClaudeProcess -Process $commandSample -ApprovedInstallLocations @($sampleInstallLocation)) { throw 'Command-line false-positive rejection failed.' }
+    if (Test-ClaudeProcess -Process $helperSample -ApprovedInstallLocations @($sampleInstallLocation)) { throw 'Unsupported helper rejection failed.' }
+    if (Test-ClaudeProcess -Process $otherSample -ApprovedInstallLocations @($sampleInstallLocation)) { throw 'Unrelated process detection failed.' }
     if (-not (Test-VpnAdapter $vpnSample)) { throw 'VPN adapter detection failed.' }
     if (Test-VpnAdapter $ethernetSample) { throw 'Unrelated adapter detection failed.' }
-    if ((Get-TargetTimeZone 'Connected: Test VPN' $false $false) -ne $RequiredTimeZone) { throw 'VPN time-zone target failed.' }
-    if ((Get-TargetTimeZone 'Connected: Test VPN' $true $false) -ne $HomeTimeZone) { throw 'Iran hold target failed.' }
-    if ((Get-TargetTimeZone 'Connected: Test VPN' $true $true) -ne $RequiredTimeZone) { throw 'Claude release of Iran hold failed.' }
-    if ((Get-TargetTimeZone $null $false $false) -ne $HomeTimeZone) { throw 'Disconnected time-zone target failed.' }
-    if ((Get-TargetTimeZone $null $true $false) -ne $HomeTimeZone) { throw 'Disconnected Iran hold target failed.' }
-    if ((Get-TargetTimeZone $null $true $true) -ne $HomeTimeZone) { throw 'Disconnected Claude target failed.' }
+    if ((Get-TargetTimeZone $true $false $false) -ne $RequiredTimeZone) { throw 'VPN time-zone target failed.' }
+    if ((Get-TargetTimeZone $true $true $false) -ne $HomeTimeZone) { throw 'Iran hold target failed.' }
+    if ((Get-TargetTimeZone $true $true $true) -ne $RequiredTimeZone) { throw 'Claude release of Iran hold failed.' }
+    if ((Get-TargetTimeZone $false $false $false) -ne $HomeTimeZone) { throw 'Disconnected time-zone target failed.' }
+    if ((Get-TargetTimeZone $false $true $false) -ne $HomeTimeZone) { throw 'Disconnected Iran hold target failed.' }
+    if ((Get-TargetTimeZone $false $true $true) -ne $HomeTimeZone) { throw 'Disconnected Claude target failed.' }
     if ((Get-TimeZoneMismatchAction $false) -ne 'Prompt') { throw 'Initial time-zone prompt action failed.' }
     if ((Get-TimeZoneMismatchAction $true) -ne 'Change') { throw 'Authorized automatic time-zone action failed.' }
-    if (-not (Get-TimeZone -ListAvailable | Where-Object { $_.Id -eq $RequiredTimeZone })) { throw 'New York time-zone ID is unavailable.' }
-    if (-not (Get-TimeZone -ListAvailable | Where-Object { $_.Id -eq $HomeTimeZone })) { throw 'Tehran time-zone ID is unavailable.' }
-
-    $null = @(Get-ClaudeProcesses)
-    $null = Get-VpnStatus
     Write-Host 'Claude Watch Windows self-test passed.' -ForegroundColor Green
 }
 
@@ -396,6 +884,9 @@ if ($SelfTest) {
     Invoke-SelfTest
     exit 0
 }
+
+function Start-ClaudeWatch {
+param([switch]$NoTimeZone)
 
 $originalCursorVisible = [Console]::CursorVisible
 $exitRequested = $false
@@ -405,6 +896,8 @@ $timeZoneChangeFailed = $false
 $timeZoneChangeAuthorized = $false
 $timeZoneEnforcement = -not $NoTimeZone
 $iranHold = $false
+$networkGeneration = 0
+$networkDiagnosticSchedule = New-NetworkDiagnosticSchedule
 
 try {
     [Console]::Clear()
@@ -412,7 +905,11 @@ try {
 
     while (-not $exitRequested) {
         $claudeProcesses = @(Get-ClaudeProcesses)
-        $vpnStatus = Get-VpnStatus
+        $networkGeneration++
+        $networkNow = Get-NetworkNowMilliseconds
+        $networkState = Get-NetworkState -ObservedAt $networkNow -Generation $networkGeneration
+        $networkPolicy = Get-NetworkPolicyDecision -VpnObservation $networkState.Vpn -Now $networkNow -Generation $networkGeneration
+        $vpnCandidate = ($networkPolicy.Action -eq 'AllowProcess')
         $autoKilled = $false
         $autoKillReason = $null
         $currentTimeZone = (Get-TimeZone).Id
@@ -420,7 +917,7 @@ try {
             $iranHold = $false
         }
 
-        $targetTimeZone = Get-TargetTimeZone $vpnStatus $iranHold ($claudeProcesses.Count -gt 0)
+        $targetTimeZone = Get-TargetTimeZone $vpnCandidate $iranHold ($claudeProcesses.Count -gt 0)
         $timeZoneSynced = ($currentTimeZone -eq $targetTimeZone)
 
         if ($timeZoneSynced) {
@@ -428,10 +925,10 @@ try {
             $timeZoneChangeFailed = $false
         }
 
-        if ($claudeProcesses.Count -gt 0 -and -not $vpnStatus) {
-            Stop-ClaudeProcesses
+        if ($claudeProcesses.Count -gt 0 -and $networkPolicy.Action -eq 'StopProcess') {
+            $terminationResult = Stop-ClaudeProcesses
             $autoKilled = $true
-            $autoKillReason = 'the VPN is disconnected'
+            $autoKillReason = 'legacy VPN evidence is not positive ({0}; {1})' -f $networkPolicy.ReasonCode, (Format-ClaudeTerminationResult $terminationResult)
             $claudeProcesses = @(Get-ClaudeProcesses)
         }
 
@@ -454,9 +951,9 @@ try {
                     # for the remainder of this monitor session.
                     $timeZoneChangeAuthorized = $true
                     if ($claudeProcesses.Count -gt 0) {
-                        Stop-ClaudeProcesses
+                        $terminationResult = Stop-ClaudeProcesses
                         $autoKilled = $true
-                        $autoKillReason = "time-zone protection requires $RequiredTimeZone"
+                        $autoKillReason = "time-zone protection requires $RequiredTimeZone ({0})" -f (Format-ClaudeTerminationResult $terminationResult)
                         $claudeProcesses = @(Get-ClaudeProcesses)
                     }
 
@@ -478,27 +975,27 @@ try {
             continue
         }
 
-        if ($claudeProcesses.Count -gt 0 -and $vpnStatus -and $timeZoneEnforcement -and
+        if ($claudeProcesses.Count -gt 0 -and $vpnCandidate -and $timeZoneEnforcement -and
             $currentTimeZone -ne $RequiredTimeZone) {
-            Stop-ClaudeProcesses
+            $terminationResult = Stop-ClaudeProcesses
             $autoKilled = $true
-            $autoKillReason = "the time zone is $currentTimeZone, not $RequiredTimeZone"
+            $autoKillReason = "the time zone is $currentTimeZone, not $RequiredTimeZone ({0})" -f (Format-ClaudeTerminationResult $terminationResult)
             $claudeProcesses = @(Get-ClaudeProcesses)
         }
 
-        Show-Status -ClaudeProcesses $claudeProcesses -VpnStatus $vpnStatus -AutoKilled $autoKilled `
+        Show-Status -ClaudeProcesses $claudeProcesses -VpnObservation $networkState.Vpn -NetworkPolicy $networkPolicy -AutoKilled $autoKilled `
             -AutoKillReason $autoKillReason -CurrentTimeZone $currentTimeZone `
             -TargetTimeZone $targetTimeZone -TimeZoneSynced $timeZoneSynced `
             -TimeZoneChangeFailed $timeZoneChangeFailed -TimeZoneChangedTo $timeZoneChangedTo `
             -TimeZoneEnforced $timeZoneEnforcement -IranHold $iranHold
 
-        $deadline = (Get-Date).AddSeconds($RefreshSeconds)
-        :waitLoop while ((Get-Date) -lt $deadline) {
+        $deadline = (Get-NetworkNowMilliseconds) + ($RefreshSeconds * 1000)
+        :waitLoop while ((Get-NetworkNowMilliseconds) -lt $deadline) {
             if ([Console]::KeyAvailable) {
                 $key = [Console]::ReadKey($true).Key
                 switch ($key) {
                     'K' {
-                        Stop-ClaudeProcesses
+                        $null = Stop-ClaudeProcesses
                         break waitLoop
                     }
                     'T' {
@@ -533,6 +1030,12 @@ try {
     }
 }
 finally {
+    Stop-NetworkDiagnosticSchedule -Schedule $networkDiagnosticSchedule
     [Console]::CursorVisible = $originalCursorVisible
     Write-Host 'Monitor stopped.' -ForegroundColor Cyan
+}
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    Start-ClaudeWatch -NoTimeZone:$NoTimeZone
 }

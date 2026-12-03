@@ -1,0 +1,33 @@
+# Roadmap
+
+## Audit record — Phase 01
+
+Reviewed 2026-12-03: fork `70b75fce94bd1f3523403db020820510e54b597e`; upstream `c2e587e4d61a62b835640058f15cb2b1d7b5707f`; merge base `c2e587e4d61a62b835640058f15cb2b1d7b5707f`. The fork is four commits ahead and zero behind. Its only divergence is the Finder launcher and README changes. The working snapshot exactly matched fork `70b75fc` before Phase 01 edits; it arrived without its own `.git` directory, so the comparison used isolated read-only clones.
+
+| Finding | Evidence | Severity | Remediation phase |
+| --- | --- | --- | --- |
+| Name-prefix matching can target an unrelated similarly named process; PID reuse/identity is not verified. | `claude-watch.sh:claude_pids`; `claude-watch.ps1:Test-ClaudeProcess` | High | 02 |
+| Termination is polling-based and does not block network traffic. | `kill_claude`, `Stop-ClaudeProcesses`; no firewall/service code | High | 06–07 |
+| VPN evidence uses interface/profile/adapter names and can be false positive/negative. | `vpn_status`, `Get-VpnStatus` | High | 03–04 |
+| `sudo`/UAC prompts and process termination can block the monitor; status is only a sampled view. | `set_timezone`, `Set-ClaudeWatchTimeZone`, polling loops | Medium | 03, 10, 13 |
+| Finder launcher retrieves and executes Git content without revision/signature trust. | `Claude Watch.command` clone/pull paths | High | 12 |
+| Baseline had only self-tests and no deterministic provider-failure/termination fixtures. | initial scripts/workflow | Medium | 01 complete; 13 independently validates |
+
+## Core implementation roadmap
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 01 | Repository audit, foundation, deterministic non-destructive tests and documentation | Complete: local macOS checks and CI run 47115139524 passed; Windows validation intentionally out of scope |
+| 02 | Conservative process identification and verified termination | Complete implementation: macOS checks passed; Windows fixture execution remains explicitly NOT RUN in the current scope |
+| 03 | Structured network-state architecture | Complete implementation: structured cross-platform observation/policy contract, freshness and generation guards, and deferred diagnostic scheduler; macOS Bash checks passed locally, Windows execution remains explicitly NOT RUN in the current scope |
+| 04 | VPN and routing verification | Not started |
+| 05 | Bounded connectivity diagnostics | Not started |
+| 06 | Enforcement feasibility and validation plan | Not started |
+| 07 | Application-level kill switch | Not started |
+| 08 | Privacy-conscious public IPv4/IPv6 monitoring | Not started |
+| 09 | DNS leak and application traffic verification | Not started |
+| 10 | Network lifecycle and sleep/wake management | Not started |
+| 11 | Connection quality monitoring | Not started |
+| 12 | Integration, launcher hardening, release candidate validation | Not started |
+
+The supplied plan also contains Phase 13 (independent QA/security/reliability validation) and Phase 14 (documentation, safe repository synchronization, and release finalization). They are release gates after the 12 core implementation phases, not completed work.

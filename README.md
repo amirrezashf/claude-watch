@@ -1,134 +1,77 @@
 # Claude Watch
 
-Claude Watch is a lightweight, interactive macOS and Windows terminal monitor for Claude processes, VPN connectivity, and safe time-zone switching.
+Claude Watch is an interactive terminal monitor for macOS and Windows. Every two seconds it identifies only supported Claude Desktop processes, obtains heuristic VPN evidence, and applies the project's existing time-zone policy. When the monitor considers its conditions unsafe, it attempts to stop confirmed local targets.
 
-## Features
+> This is **not** a network-level kill switch. It does not install firewall rules, bind network traffic to a VPN, prove that traffic uses a VPN, or prevent traffic during monitor gaps. See [SECURITY.md](SECURITY.md) before relying on it for privacy or security.
 
-- Refreshes every two seconds without filling Terminal scrollback.
-- Shows the number of running Claude processes using process-name matching.
-- Detects system-managed VPNs and common third-party VPN adapters.
-- Allows Claude only when a VPN is connected and the time zone is New York.
-- Automatically switches to New York time while the VPN is connected and Tehran time when it disconnects.
-- Automatically stops every matching Claude process when either safety condition is not met.
-- Lets you manually stop all matching processes by pressing `k`.
-- Exits cleanly with `x`, `q`, or `Control-C`.
+## Current behavior
 
-> [!WARNING]
-> Claude Watch intentionally terminates Claude processes whenever its VPN or time-zone safety checks fail. Changing the system time zone requires macOS administrator authentication or Windows UAC approval.
+- macOS entry point: `./claude-watch.sh [--no-timezone]`; deterministic check: `--self-test`.
+- Windows entry point: `powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 [-NoTimeZone]`; deterministic check: `-SelfTest`.
+- `k` requests a verified stop for confirmed targets; `t` requests the New York target state; `i` requests the Iran hold state when no confirmed process is running; `x`, `q`, or Ctrl-C exits.
+- By default, the target is New York only while a fresh legacy VPN candidate signal is present and Iran otherwise. Choosing to skip a time-zone change disables only time-zone handling for that monitor session; it does not disable the VPN-based termination behavior.
 
-## macOS
+On macOS, the current supported identity is the locally verified `/Applications/Claude.app` bundle: bundle identifier `com.anthropic.claudefordesktop`, a valid Apple-rooted signature, and Anthropic's observed Team ID `Q6L2SF6YDW`. The monitor accepts only its main executable and the four observed Electron helper executables (`Claude Helper`, `Renderer`, `GPU`, and `Plugin`) whose direct parent is the verified desktop process. It uses `ps` executable metadata, not command-line arguments.
 
-Requirements: macOS, its included Bash version, and a Terminal that supports ANSI escape sequences.
+On Windows, the supported identity is intentionally narrower: only `Claude.exe` at the exact root executable path of an installed `Claude_pzs8sxrjxfjjc` AppX/MSIX package returned by `Get-AppxPackage`. It must also have a creation timestamp and readable executable path. Windows helpers, older/non-AppX distributions, Claude Code/CLI, Node.js, shells, and inaccessible processes remain unsupported and are never termination targets. Windows fixture coverage is maintained but is `NOT RUN` in the currently authorized scope.
 
-Install and run:
+An executable merely named `Claude`, a path or argument containing `claude`, Claude Code/CLI, Node.js, shells, generic runtimes, a moved/custom bundle, an orphan helper, unreadable metadata, or an unverified signature is not a supported target. Plausible but unverified desktop-shaped processes are deliberately excluded and are never stopped automatically or manually.
+
+Manual and policy-triggered stops share one bounded path. On macOS, each candidate is re-enumerated immediately before `TERM`, allowed one second to exit, and revalidated before `KILL`. On Windows, the main window is asked to close, a bounded 500 ms grace period is allowed, and forced termination occurs only after a fresh PID, creation-time, and executable-path match. Results report stopped, already exited, skipped because identity changed or was uncertain, failed, and remaining targets. This reduces PID-reuse risk but cannot eliminate the check-to-use race inherent in polling shell tools.
+
+## Network-state behavior
+
+Every platform now represents VPN, internet, DNS, routing, protection, and connection-quality observations with an explicit status, source, reason code, observation time, freshness window, and generation. Statuses distinguish `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, and `NOT_IMPLEMENTED`. Internet, DNS, routing, protection, and quality are explicitly deferred, not reported as healthy.
+
+The macOS legacy signal checks connected `scutil --nc` services, active `utun` interfaces in `scutil --nwi`, then selected tunnel routes. The Windows legacy signal checks connected `Get-VpnConnection` profiles, named active adapters, then `Win32_NetworkAdapter`. A positive result is a `CANDIDATE`, not `VERIFIED`; tunnel verification is deferred to Phase 04. An absent, failed, unknown, or stale legacy observation preserves the existing policy of stopping only confirmed Claude targets. It does not block network traffic, enforce a route, or protect other applications.
+
+Slow diagnostics have a bounded single-flight scheduling contract, but Phase 03 starts no diagnostic worker and performs no internet, DNS, public-IP, quality, or firewall probe. Details are in [Architecture](docs/ARCHITECTURE.md).
+
+## Requirements and support status
+
+Intended compatibility is macOS with the included Bash 3.2 and Windows 10/11 with Windows PowerShell 5.1. The monitor also needs the platform commands it invokes (`ps`, `scutil`, `netstat`, `systemsetup`, `codesign`, and `/usr/libexec/PlistBuddy` on macOS; supported networking cmdlets and CIM on Windows). Time-zone changes can request administrator credentials/UAC.
+
+The only host validated in Phase 01 was macOS 27.2.1 on Apple silicon (`arm64`) with `/bin/bash` 3.2.57. Windows execution, Intel macOS execution, and GitHub Actions execution are not established by local inspection; see [docs/TESTING.md](docs/TESTING.md).
+
+## Installation and use
 
 ```bash
-git clone https://github.com/omidkorat/claude-watch.git
+git clone https://github.com/amirrezashf/claude-watch.git
 cd claude-watch
 chmod +x claude-watch.sh
 ./claude-watch.sh
 ```
 
-To disable time-zone protection for the entire run without any administrator prompt:
+To avoid time-zone prompts for the current run:
 
 ```bash
 ./claude-watch.sh --no-timezone
 ```
 
-## Windows
-
-Requirements: Windows 10 or 11 and Windows PowerShell 5.1 or later.
-
-Clone the repository, open PowerShell in its folder, and run:
+On Windows:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1
 ```
 
-To disable time-zone protection for the entire run without UAC prompts:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -NoTimeZone
-```
-
-The execution-policy option applies only to that invocation and does not change the system policy.
-
-## Controls
-
-- Press `k` to stop every detected Claude process.
-- Press `t` to prepare New York time before opening Claude or retry synchronization.
-- Press `i` to restore Iran time while Claude is closed.
-- Press `x` or `q` to exit.
-
-## Status colors
-
-- Green: a system condition is correctly synchronized.
-- Yellow: Claude is running while both VPN and New York time are confirmed.
-- Red: Claude is blocked, a safety condition failed, or an automatic stop was triggered.
-
-## Time-zone safety
-
-Claude Watch keeps the system in one of three explicit states:
-
-| VPN | Mode | Required time zone | Claude |
-| --- | --- | --- | --- |
-| Connected | Normal | New York (`America/New_York` on macOS; `Eastern Standard Time` on Windows) | Allowed |
-| Connected | Iran hold requested with `i` | Tehran (`Asia/Tehran` on macOS; `Iran Standard Time` on Windows) | Must remain closed |
-| Disconnected | Safe | Tehran (`Asia/Tehran` on macOS; `Iran Standard Time` on Windows) | Blocked |
-
-Reading the current time zone never requires administrator access. If it already matches the VPN state, Claude Watch continues without requesting elevation. Only when a change is needed does Claude Watch explain why elevated access is required and offer three choices: change it, skip time-zone protection for the current session without elevation, or exit.
-
-After **Change** is approved once, Claude Watch remembers that choice for the rest of the current monitor session and automatically corrects later VPN-driven time-zone changes. The operating system may still request a password or UAC approval when its authorization expires. A change is considered successful when the actual system time zone matches the requested value, even if the operating-system command also reports a warning.
-
-Claude is stopped before an approved inconsistent time zone is corrected. If administrator authorization is declined or the change cannot be verified, Claude remains blocked and the monitor offers the appropriate retry control: `t` for New York or `i` for Iran. Choosing skip disables only the time-zone rules; VPN protection remains active.
-
-When Claude is closed, pressing `i` restores the Tehran/Iran time zone even if the VPN remains connected. This state is held instead of being immediately changed back. Press `t` to prepare New York time before opening Claude. If Claude starts while Iran time is being held, Claude Watch releases the hold and runs the normal New York safety flow.
-
-## VPN detection on macOS
-
-Claude Watch checks, in order:
-
-1. Connected VPN services reported by `scutil --nc list`.
-2. Active `utun` tunnel interfaces reported by `scutil --nwi`.
-3. Full-tunnel routes using `utun`, `tun`, `tap`, `ppp`, or `ipsec` interfaces, including OpenVPN's `0/1` plus `128/1` routing pattern used by VyprVPN.
-
-Some Apple services and third-party networking tools may also use tunnel interfaces. Review the script's behavior for your setup before relying on it as a security control.
-
-To prevent a brief macOS network refresh from flipping the time zone, Claude Watch requires three consecutive VPN misses before changing to the disconnected time-zone state. Claude is still blocked immediately on the first miss, and a short grace period after an approved time-zone change prevents an immediate reversal.
-
-## VPN detection on Windows
-
-The PowerShell version checks, in order:
-
-1. Connected Windows VPN profiles reported by `Get-VpnConnection`.
-2. Active adapters reported by `Get-NetAdapter` whose names identify common VPN technologies or providers.
-3. Connected VPN-like adapters reported by `Win32_NetworkAdapter` as a compatibility fallback.
-
-The Windows version includes a non-destructive `-SelfTest` mode. GitHub Actions runs it on Windows PowerShell 5.1 for every pull request and every push to `main`.
+`-ExecutionPolicy Bypass` affects only that PowerShell invocation. Do not run either monitor merely to test it: it can terminate matching processes and may prompt to change the system time zone.
 
 ### Finder launcher
 
-macOS users can also start Claude Watch directly from Finder using the included `Claude Watch.command` launcher.
+`Claude Watch.command` starts the Bash entry point from Finder. Its current implementation can clone or fast-forward pull Git content before running the monitor. It skips pulling when the selected repository is dirty, but it does not pin a trusted revision or verify release signatures. Do not treat it as a trusted updater. Launcher trust, update, and managed-clone hardening are deferred to Phase 12.
 
-After cloning the repository, make the launcher executable once:
+## Development
+
+Run deterministic checks without starting the monitor:
 
 ```bash
-chmod +x "Claude Watch.command"
+bash -n ./lib/claude-watch-core.sh
+bash -n ./claude-watch.sh
+bash ./tests/bash/test-core.sh
+bash ./claude-watch.sh --self-test
 ```
 
-### Finder launcher
-
-macOS users can start Claude Watch directly from Finder using the included `Claude Watch.command` launcher.
-
-After cloning the repository, simply double-click `Claude Watch.command` in Finder to start Claude Watch in Terminal.
-
-The launcher:
-
-- Automatically locates the `claude-watch.sh` script when used from the repository.
-- Checks the repository for updates using a fast-forward-only Git pull before launching.
-- Never overwrites local uncommitted changes.
-- Falls back to the existing local version if the update check fails.
-- Supports repository paths containing spaces.
+For Windows commands and CI coverage, see [docs/TESTING.md](docs/TESTING.md). Architecture, safety boundaries, and planned work are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [SECURITY.md](SECURITY.md), and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 
