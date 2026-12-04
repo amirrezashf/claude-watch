@@ -18,8 +18,31 @@ function Get-ClaudeWatchPositiveIntegerSetting {
     return $parsed
 }
 
-function Get-ClaudeWatchNonNegativeIntegerSetting { param([string]$Name, [int]$DefaultValue); $value=[Environment]::GetEnvironmentVariable($Name); if ([string]::IsNullOrWhiteSpace($value)) { return $DefaultValue }; $parsed=0; if (-not [int]::TryParse($value,[ref]$parsed) -or $parsed -lt 0) { throw "$Name must be a non-negative integer." }; return $parsed }
-function Test-PublicIpEndpointList { param([string]$Endpoints); if ([string]::IsNullOrWhiteSpace($Endpoints)) { return $false }; $items=@($Endpoints -split ','); if ($items.Count -gt 3) { return $false }; foreach ($endpoint in $items) { if ($endpoint -notmatch '^https://[A-Za-z0-9][A-Za-z0-9.-]*(/[A-Za-z0-9._~?=%/-]*)?$') { return $false }; $endpointHost=(($endpoint -replace '^https://','') -split '/')[0]; if ($endpointHost -eq 'localhost' -or $endpointHost -like '*.local' -or $endpointHost -like '.*' -or $endpointHost -like '*.' -or $endpointHost -like '*..*' -or $endpointHost -notmatch '[A-Za-z]') { return $false } }; return $true }
+function Get-ClaudeWatchNonNegativeIntegerSetting {
+    param([string]$Name, [int]$DefaultValue)
+
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ([string]::IsNullOrWhiteSpace($value)) { return $DefaultValue }
+    $parsed = 0
+    if (-not [int]::TryParse($value, [ref]$parsed) -or $parsed -lt 0) {
+        throw "$Name must be a non-negative integer."
+    }
+    return $parsed
+}
+
+function Test-PublicIpEndpointList {
+    param([string]$Endpoints)
+
+    if ([string]::IsNullOrWhiteSpace($Endpoints)) { return $false }
+    $items = @($Endpoints -split ',')
+    if ($items.Count -gt 3) { return $false }
+    foreach ($endpoint in $items) {
+        if ($endpoint -notmatch '^https://[A-Za-z0-9][A-Za-z0-9.-]*(/[A-Za-z0-9._~?=%/-]*)?$') { return $false }
+        $endpointHost = (($endpoint -replace '^https://', '') -split '/')[0]
+        if ($endpointHost -eq 'localhost' -or $endpointHost -like '*.local' -or $endpointHost -like '.*' -or $endpointHost -like '*.' -or $endpointHost -like '*..*' -or $endpointHost -notmatch '[A-Za-z]') { return $false }
+    }
+    return $true
+}
 
 $RefreshSeconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_REFRESH_SECONDS' -DefaultValue 2
 $NetworkObservationFreshMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_OBSERVATION_FRESH_MS' -DefaultValue 5000
@@ -34,7 +57,7 @@ $PublicIpv6Endpoints = [Environment]::GetEnvironmentVariable('CLAUDE_WATCH_PUBLI
 if ([string]::IsNullOrWhiteSpace($PublicIpMonitoring)) { $PublicIpMonitoring = 'disabled' }
 if ([string]::IsNullOrWhiteSpace($PublicIpv4Endpoints)) { $PublicIpv4Endpoints = 'https://api.ipify.org' }
 if ([string]::IsNullOrWhiteSpace($PublicIpv6Endpoints)) { $PublicIpv6Endpoints = 'https://api6.ipify.org' }
-if ($PublicIpMonitoring -notin @('disabled','enabled')) { throw 'CLAUDE_WATCH_PUBLIC_IP_MONITORING must be disabled or enabled.' }
+if ($PublicIpMonitoring -notin @('disabled', 'enabled')) { throw 'CLAUDE_WATCH_PUBLIC_IP_MONITORING must be disabled or enabled.' }
 if ($PublicIpIntervalMilliseconds -lt 30000 -or $PublicIpTimeoutMilliseconds -gt $PublicIpIntervalMilliseconds -or $PublicIpRetryLimit -gt 3) { throw 'Public IP timing configuration is out of bounds.' }
 if (-not (Test-PublicIpEndpointList $PublicIpv4Endpoints) -or -not (Test-PublicIpEndpointList $PublicIpv6Endpoints)) { throw 'Public IP endpoints must be up to three safe HTTPS host URLs.' }
 $RequiredTimeZone = 'Eastern Standard Time'
@@ -190,7 +213,7 @@ function Get-NetworkNowMilliseconds {
 function New-NetworkObservation {
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('vpn', 'internet', 'dns', 'routing', 'protection', 'quality')]
+        [ValidateSet('vpn', 'internet', 'dns', 'routing', 'protection', 'quality', 'traffic')]
         [string]$Kind,
 
         [Parameter(Mandatory = $true)]
@@ -260,20 +283,180 @@ function Get-NetworkObservationStatus {
     return [string]$Observation.Status
 }
 
-function Test-PublicIpAddress {
-    param([ValidateSet('ipv4','ipv6')][string]$Family,[string]$Address)
-    $parsed=$null; if (-not [System.Net.IPAddress]::TryParse($Address,[ref]$parsed)) { return $false }; $bytes=$parsed.GetAddressBytes()
-    if ($Family -eq 'ipv4') { if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork -or $Address -notmatch '^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$') { return $false }; if ($bytes[0] -eq 0 -or $bytes[0] -eq 10 -or $bytes[0] -eq 127 -or $bytes[0] -ge 224) { return $false }; if (($bytes[0] -eq 100 -and $bytes[1] -ge 64 -and $bytes[1] -le 127) -or ($bytes[0] -eq 169 -and $bytes[1] -eq 254) -or ($bytes[0] -eq 172 -and $bytes[1] -ge 16 -and $bytes[1] -le 31) -or ($bytes[0] -eq 192 -and $bytes[1] -in @(0,168)) -or ($bytes[0] -eq 198 -and $bytes[1] -in @(18,19)) -or ($bytes[0] -eq 198 -and $bytes[1] -eq 51 -and $bytes[2] -eq 100) -or ($bytes[0] -eq 203 -and $bytes[1] -eq 0 -and $bytes[2] -eq 113)) { return $false }; return $true }
-    if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetworkV6 -or $Address.Contains('%') -or $parsed.IsIPv6LinkLocal -or $parsed.IsIPv6Multicast -or $parsed.IsIPv6SiteLocal -or $parsed.Equals([System.Net.IPAddress]::IPv6None) -or $parsed.Equals([System.Net.IPAddress]::IPv6Loopback)) { return $false }; if (($bytes[0] -band 0xfe) -eq 0xfc -or ($bytes[0] -eq 0x20 -and $bytes[1] -eq 0x01 -and $bytes[2] -eq 0x0d -and $bytes[3] -eq 0xb8)) { return $false }; return (($bytes[0] -band 0xe0) -eq 0x20)
+# Phase 09 retains counts only. Resolver addresses, search suffixes, and flow
+# metadata are not rendered or persisted by the monitor. This is configuration
+# evidence, not evidence that DNS traffic reached any resolver.
+function Get-DnsConfigurationSummary {
+    param(
+        [scriptblock]$DnsServerAddressProvider = { Get-DnsClientServerAddress -ErrorAction Stop }
+    )
+
+    try {
+        $entries = @(& $DnsServerAddressProvider)
+    }
+    catch {
+        return [pscustomobject]@{ Available = $false; ResolverCount = 0; Ipv4Count = 0; Ipv6Count = 0; ScopedCount = 0; SearchCount = 'UNAVAILABLE'; LocalStubCount = 0 }
+    }
+
+    $resolverCount = 0
+    $ipv4Count = 0
+    $ipv6Count = 0
+    $localStubCount = 0
+    $interfaces = @()
+    foreach ($entry in $entries) {
+        if ($null -ne $entry.PSObject.Properties['InterfaceIndex'] -and $null -ne $entry.InterfaceIndex) { $interfaces += [string]$entry.InterfaceIndex }
+        foreach ($address in @($entry.ServerAddresses)) {
+            $parsed = $null
+            if (-not [System.Net.IPAddress]::TryParse([string]$address, [ref]$parsed)) { continue }
+            $resolverCount++
+            if ($parsed.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork) {
+                $ipv4Count++
+                if ($parsed.Equals([System.Net.IPAddress]::Loopback)) { $localStubCount++ }
+            }
+            elseif ($parsed.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6) {
+                $ipv6Count++
+                if ($parsed.Equals([System.Net.IPAddress]::IPv6Loopback)) { $localStubCount++ }
+            }
+        }
+    }
+    # Get-DnsClientServerAddress has no authoritative search-suffix view. Do
+    # not render an unsupported source as a zero-count result.
+    return [pscustomobject]@{ Available = $true; ResolverCount = $resolverCount; Ipv4Count = $ipv4Count; Ipv6Count = $ipv6Count; ScopedCount = @($interfaces | Select-Object -Unique).Count; SearchCount = 'UNAVAILABLE'; LocalStubCount = $localStubCount }
 }
-function ConvertTo-PublicIpResponse { param([ValidateSet('ipv4','ipv6')][string]$Family,[AllowEmptyString()][string]$Response); if ($null -eq $Response -or $Response.Length -gt 128) { return $null }; $address=$Response.TrimEnd("`r"); if ([string]::IsNullOrWhiteSpace($address) -or $address -match '[\r\n\t ]' -or -not (Test-PublicIpAddress $Family $address)) { return $null }; return $address }
-function New-PublicIpObservation { param([ValidateSet('ipv4','ipv6')][string]$Family,[ValidateSet('DISABLED','UNAVAILABLE','BASELINE','CURRENT','CHANGED','STALE','ERROR','INCONSISTENT')][string]$Status,[AllowEmptyString()][string]$Current,[AllowEmptyString()][string]$Previous,[int64]$ObservedAt,[int64]$ValidFor,[ValidatePattern('^[A-Za-z0-9_.:-]+$')][string]$Source,[int64]$Generation,[ValidatePattern('^[A-Za-z0-9_.:-]+$')][string]$ReasonCode); if ($ObservedAt -lt 0 -or $ValidFor -lt 0 -or $Generation -lt 0) { throw 'Public IP observation timing cannot be negative.' }; if ((-not [string]::IsNullOrEmpty($Current) -and -not (Test-PublicIpAddress $Family $Current)) -or (-not [string]::IsNullOrEmpty($Previous) -and -not (Test-PublicIpAddress $Family $Previous))) { throw 'Public IP observation contains a non-global or mismatched address.' }; if ($Status -in @('BASELINE','CURRENT','CHANGED') -and [string]::IsNullOrEmpty($Current)) { throw 'A successful public IP observation needs a current address.' }; [pscustomobject]@{ Family=$Family; Status=$Status; Current=$Current; Previous=$Previous; ObservedAt=$ObservedAt; ValidFor=$ValidFor; Source=$Source; Generation=$Generation; ReasonCode=$ReasonCode } }
-function Get-PublicIpObservationStatus { param($Observation,[int64]$Now,[int64]$Generation); if ($null -eq $Observation -or $Now -lt $Observation.ObservedAt -or $Generation -ne $Observation.Generation -or ($Now-$Observation.ObservedAt) -gt $Observation.ValidFor) { return 'STALE' }; return [string]$Observation.Status }
-function Update-PublicIpObservationSuccess { param($Observation,[string]$Address,[string]$Source,[int64]$Now,[int64]$ValidFor,[int64]$Generation); if (-not (Test-PublicIpAddress $Observation.Family $Address)) { throw 'Public IP result is invalid.' }; if ([string]::IsNullOrEmpty($Observation.Current)) { return New-PublicIpObservation $Observation.Family BASELINE $Address '' $Now $ValidFor $Source $Generation initial-observation }; if ($Observation.Current -eq $Address) { return New-PublicIpObservation $Observation.Family CURRENT $Address $Observation.Previous $Now $ValidFor $Source $Generation unchanged-observation }; return New-PublicIpObservation $Observation.Family CHANGED $Address $Observation.Current $Now $ValidFor $Source $Generation address-changed }
-function Set-PublicIpObservationUnavailable { param($Observation,[ValidateSet('DISABLED','UNAVAILABLE','STALE','ERROR','INCONSISTENT')][string]$Status,[string]$ReasonCode,[int64]$Now,[int64]$ValidFor,[int64]$Generation); return New-PublicIpObservation $Observation.Family $Status $Observation.Current $Observation.Previous $Now $ValidFor $Observation.Source $Generation $ReasonCode }
-function Select-PublicIpConsensus { param([ValidateSet('ipv4','ipv6')][string]$Family,[object[]]$Candidates); $valid=@($Candidates | ForEach-Object { if ($_.PSObject.Properties['Source'] -and $_.PSObject.Properties['Address'] -and ([string]$_.Source) -match '^[A-Za-z0-9_.:-]+$') { $address=ConvertTo-PublicIpResponse $Family ([string]$_.Address); if ($null -ne $address) { [pscustomobject]@{ Source=$_.Source; Address=$address } } } }); if ($valid.Count -eq 0) { return [pscustomobject]@{Status='ERROR';Address=$null} }; $addresses=@($valid | ForEach-Object {[string]$_.Address} | Select-Object -Unique); if ($addresses.Count -ne 1) { return [pscustomobject]@{Status='INCONSISTENT';Address=$null} }; [pscustomobject]@{Status='CONSENSUS';Address=$addresses[0]} }
-function Update-PublicIpObservationCandidates { param($Observation,[object[]]$Candidates,[string]$Source,[int64]$Now,[int64]$ValidFor,[int64]$Generation); $consensus=Select-PublicIpConsensus $Observation.Family $Candidates; if ($consensus.Status -eq 'CONSENSUS') { return Update-PublicIpObservationSuccess $Observation $consensus.Address $Source $Now $ValidFor $Generation }; if ($consensus.Status -eq 'INCONSISTENT') { return Set-PublicIpObservationUnavailable $Observation INCONSISTENT endpoint-disagreement $Now $ValidFor $Generation }; return Set-PublicIpObservationUnavailable $Observation ERROR all-endpoints-failed $Now $ValidFor $Generation }
-function Test-PublicIpProbeAllowed { param($VpnObservation,$RoutingObservation,$ProtectionObservation,[int64]$Now,[int64]$Generation); return ((Get-NetworkObservationStatus $VpnObservation $Now $Generation) -eq 'VERIFIED' -and (Get-NetworkObservationStatus $RoutingObservation $Now $Generation) -eq 'VERIFIED' -and (Get-NetworkObservationStatus $ProtectionObservation $Now $Generation) -eq 'ENFORCED') }
+
+function Get-DnsConfigurationObservation {
+    param($Summary, [int64]$ObservedAt, [int64]$Generation)
+    if ($null -eq $Summary -or -not $Summary.Available) {
+        return New-NetworkObservation -Kind dns -Status ERROR -Source DnsClient -ReasonCode dns-configuration-unavailable -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
+    }
+    if ($Summary.ResolverCount -eq 0) {
+        return New-NetworkObservation -Kind dns -Status ABSENT -Source DnsClient -ReasonCode no-configured-resolvers -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
+    }
+    return New-NetworkObservation -Kind dns -Status CANDIDATE -Source DnsClient -ReasonCode configured-resolvers-observed -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
+}
+
+# These pure classifiers are reserved for an authorized, documented flow
+# observer. A resolver configuration, route table, public IP, or successful
+# query cannot reach a clean DNS-leak or per-application-path verdict.
+function Get-DnsLeakObservationFromEvidence {
+    param([ValidateSet('unauthorized', 'approved', 'approved-split', 'unknown', 'unavailable')][string]$Evidence, [int64]$ObservedAt, [int64]$Generation)
+    $classification = switch ($Evidence) {
+        'unauthorized' { @('ERROR', 'confirmed-unauthorized-dns-flow') }
+        'approved' { @('VERIFIED', 'no-unauthorized-dns-observed') }
+        'approved-split' { @('VERIFIED', 'approved-split-dns-exception') }
+        'unknown' { @('UNKNOWN', 'dns-flow-attribution-incomplete') }
+        default { @('UNAVAILABLE', 'dns-flow-visibility-unavailable') }
+    }
+    return New-NetworkObservation -Kind dns -Status $classification[0] -Source phase-09 -ReasonCode $classification[1] -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
+}
+
+function Get-TrafficPathObservationFromEvidence {
+    param([ValidateSet('unauthorized', 'tunnel', 'delegated', 'unknown', 'unavailable')][string]$Evidence, [int64]$ObservedAt, [int64]$Generation)
+    $classification = switch ($Evidence) {
+        'unauthorized' { @('ERROR', 'confirmed-unauthorized-application-egress') }
+        'tunnel' { @('VERIFIED', 'app-flow-on-selected-tunnel') }
+        'delegated' { @('UNKNOWN', 'application-flow-attribution-incomplete') }
+        'unknown' { @('UNKNOWN', 'application-flow-attribution-incomplete') }
+        default { @('UNAVAILABLE', 'application-flow-visibility-unavailable') }
+    }
+    return New-NetworkObservation -Kind traffic -Status $classification[0] -Source phase-09 -ReasonCode $classification[1] -ObservedAt $ObservedAt -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation
+}
+
+# Public IP values are deliberately an in-memory, separate observation model.
+# They never become VPN, routing, connectivity, or process-policy evidence.
+function Test-PublicIpAddress {
+    param(
+        [ValidateSet('ipv4', 'ipv6')][string]$Family,
+        [string]$Address
+    )
+
+    $parsed = $null
+    if (-not [System.Net.IPAddress]::TryParse($Address, [ref]$parsed)) { return $false }
+    $bytes = $parsed.GetAddressBytes()
+    if ($Family -eq 'ipv4') {
+        if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork -or $Address -notmatch '^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$') { return $false }
+        if ($bytes[0] -eq 0 -or $bytes[0] -eq 10 -or $bytes[0] -eq 127 -or $bytes[0] -ge 224) { return $false }
+        if (($bytes[0] -eq 100 -and $bytes[1] -ge 64 -and $bytes[1] -le 127) -or ($bytes[0] -eq 169 -and $bytes[1] -eq 254) -or ($bytes[0] -eq 172 -and $bytes[1] -ge 16 -and $bytes[1] -le 31) -or ($bytes[0] -eq 192 -and $bytes[1] -in @(0,168))) { return $false }
+        if (($bytes[0] -eq 192 -and $bytes[1] -eq 31 -and $bytes[2] -eq 196) -or ($bytes[0] -eq 192 -and $bytes[1] -eq 52 -and $bytes[2] -eq 193) -or ($bytes[0] -eq 192 -and $bytes[1] -eq 88 -and $bytes[2] -eq 99) -or ($bytes[0] -eq 192 -and $bytes[1] -eq 175 -and $bytes[2] -eq 48) -or ($bytes[0] -eq 198 -and $bytes[1] -in @(18,19)) -or ($bytes[0] -eq 198 -and $bytes[1] -eq 51 -and $bytes[2] -eq 100) -or ($bytes[0] -eq 203 -and $bytes[1] -eq 0 -and $bytes[2] -eq 113)) { return $false }
+        return $true
+    }
+    if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetworkV6 -or $Address.Contains('%') -or $parsed.IsIPv6LinkLocal -or $parsed.IsIPv6Multicast -or $parsed.IsIPv6SiteLocal -or $parsed.Equals([System.Net.IPAddress]::IPv6None) -or $parsed.Equals([System.Net.IPAddress]::IPv6Loopback)) { return $false }
+    if (($bytes[0] -band 0xfe) -eq 0xfc -or ($bytes[0] -eq 0x20 -and $bytes[1] -eq 0x01 -and $bytes[2] -eq 0x0d -and $bytes[3] -eq 0xb8)) { return $false }
+    return (($bytes[0] -band 0xe0) -eq 0x20)
+}
+
+function ConvertTo-PublicIpResponse {
+    param([ValidateSet('ipv4', 'ipv6')][string]$Family, [AllowEmptyString()][string]$Response)
+    if ($null -eq $Response -or $Response.Length -gt 128) { return $null }
+    $address = $Response.TrimEnd("`r")
+    if ([string]::IsNullOrWhiteSpace($address) -or $address -match '[\r\n\t ]') { return $null }
+    if (-not (Test-PublicIpAddress -Family $Family -Address $address)) { return $null }
+    return $address
+}
+
+function New-PublicIpObservation {
+    param(
+        [ValidateSet('ipv4', 'ipv6')][string]$Family,
+        [ValidateSet('DISABLED', 'UNAVAILABLE', 'BASELINE', 'CURRENT', 'CHANGED', 'STALE', 'ERROR', 'INCONSISTENT')][string]$Status,
+        [AllowEmptyString()][string]$Current,
+        [AllowEmptyString()][string]$Previous,
+        [int64]$ObservedAt,
+        [int64]$ValidFor,
+        [ValidatePattern('^[A-Za-z0-9_.:-]+$')][string]$Source,
+        [int64]$Generation,
+        [ValidatePattern('^[A-Za-z0-9_.:-]+$')][string]$ReasonCode
+    )
+    if ($ObservedAt -lt 0 -or $ValidFor -lt 0 -or $Generation -lt 0) { throw 'Public IP observation timing cannot be negative.' }
+    if ((-not [string]::IsNullOrEmpty($Current) -and -not (Test-PublicIpAddress $Family $Current)) -or (-not [string]::IsNullOrEmpty($Previous) -and -not (Test-PublicIpAddress $Family $Previous))) { throw 'Public IP observation contains a non-global or mismatched address.' }
+    if ($Status -in @('BASELINE', 'CURRENT', 'CHANGED') -and [string]::IsNullOrEmpty($Current)) { throw 'A successful public IP observation needs a current address.' }
+    return [pscustomobject]@{ Family = $Family; Status = $Status; Current = $Current; Previous = $Previous; ObservedAt = $ObservedAt; ValidFor = $ValidFor; Source = $Source; Generation = $Generation; ReasonCode = $ReasonCode }
+}
+
+function Get-PublicIpObservationStatus {
+    param($Observation, [int64]$Now, [int64]$Generation)
+    if ($null -eq $Observation -or $Now -lt $Observation.ObservedAt -or $Generation -ne $Observation.Generation -or ($Now - $Observation.ObservedAt) -gt $Observation.ValidFor) { return 'STALE' }
+    return [string]$Observation.Status
+}
+
+function Update-PublicIpObservationSuccess {
+    param($Observation, [string]$Address, [string]$Source, [int64]$Now, [int64]$ValidFor, [int64]$Generation)
+    if (-not (Test-PublicIpAddress $Observation.Family $Address)) { throw 'Public IP result is invalid.' }
+    if ([string]::IsNullOrEmpty($Observation.Current)) { return New-PublicIpObservation -Family $Observation.Family -Status BASELINE -Current $Address -Previous '' -ObservedAt $Now -ValidFor $ValidFor -Source $Source -Generation $Generation -ReasonCode initial-observation }
+    if ($Observation.Current -eq $Address) { return New-PublicIpObservation -Family $Observation.Family -Status CURRENT -Current $Address -Previous $Observation.Previous -ObservedAt $Now -ValidFor $ValidFor -Source $Source -Generation $Generation -ReasonCode unchanged-observation }
+    return New-PublicIpObservation -Family $Observation.Family -Status CHANGED -Current $Address -Previous $Observation.Current -ObservedAt $Now -ValidFor $ValidFor -Source $Source -Generation $Generation -ReasonCode address-changed
+}
+
+function Select-PublicIpConsensus {
+    param([ValidateSet('ipv4', 'ipv6')][string]$Family, [object[]]$Candidates)
+    $valid = @($Candidates | ForEach-Object {
+        if ($_.PSObject.Properties['Source'] -and $_.PSObject.Properties['Address'] -and ([string]$_.Source) -match '^[A-Za-z0-9_.:-]+$') {
+            $address = ConvertTo-PublicIpResponse -Family $Family -Response ([string]$_.Address)
+            if ($null -ne $address) { [pscustomobject]@{ Source = $_.Source; Address = $address } }
+        }
+    })
+    if ($valid.Count -eq 0) { return [pscustomobject]@{ Status = 'ERROR'; Address = $null } }
+    $addresses = @($valid | ForEach-Object { [string]$_.Address } | Select-Object -Unique)
+    if ($addresses.Count -ne 1) { return [pscustomobject]@{ Status = 'INCONSISTENT'; Address = $null } }
+    return [pscustomobject]@{ Status = 'CONSENSUS'; Address = $addresses[0] }
+}
+
+function Update-PublicIpObservationCandidates {
+    param($Observation, [object[]]$Candidates, [string]$Source, [int64]$Now, [int64]$ValidFor, [int64]$Generation)
+    $consensus = Select-PublicIpConsensus -Family $Observation.Family -Candidates $Candidates
+    if ($consensus.Status -eq 'CONSENSUS') { return Update-PublicIpObservationSuccess $Observation $consensus.Address $Source $Now $ValidFor $Generation }
+    if ($consensus.Status -eq 'INCONSISTENT') { return Set-PublicIpObservationUnavailable $Observation INCONSISTENT endpoint-disagreement $Now $ValidFor $Generation }
+    return Set-PublicIpObservationUnavailable $Observation ERROR all-endpoints-failed $Now $ValidFor $Generation
+}
+
+function Set-PublicIpObservationUnavailable {
+    param($Observation, [ValidateSet('DISABLED', 'UNAVAILABLE', 'STALE', 'ERROR', 'INCONSISTENT')][string]$Status, [string]$ReasonCode, [int64]$Now, [int64]$ValidFor, [int64]$Generation)
+    return New-PublicIpObservation -Family $Observation.Family -Status $Status -Current $Observation.Current -Previous $Observation.Previous -ObservedAt $Now -ValidFor $ValidFor -Source $Observation.Source -Generation $Generation -ReasonCode $ReasonCode
+}
+
+function Test-PublicIpProbeAllowed {
+    param($VpnObservation, $RoutingObservation, $ProtectionObservation, [int64]$Now, [int64]$Generation)
+    return ((Get-NetworkObservationStatus $VpnObservation $Now $Generation) -eq 'VERIFIED' -and (Get-NetworkObservationStatus $RoutingObservation $Now $Generation) -eq 'VERIFIED' -and (Get-NetworkObservationStatus $ProtectionObservation $Now $Generation) -eq 'ENFORCED')
+}
 
 function Get-NetworkPolicyDecision {
     param(
@@ -678,13 +861,19 @@ function Get-NetworkState {
         [scriptblock]$CimAdapterProvider = { Get-CimInstance -ClassName Win32_NetworkAdapter -ErrorAction Stop },
         [scriptblock]$NetIPInterfaceProvider = { Get-NetIPInterface -ErrorAction Stop },
         [scriptblock]$NetIPAddressProvider = { Get-NetIPAddress -ErrorAction Stop },
-        [scriptblock]$NetRouteProvider = { Get-NetRoute -ErrorAction Stop }
+        [scriptblock]$NetRouteProvider = { Get-NetRoute -ErrorAction Stop },
+        [scriptblock]$DnsServerAddressProvider = { Get-DnsClientServerAddress -ErrorAction Stop }
     )
     $routeEvidence = Get-RouteVerifiedVpnObservation -ObservedAt $ObservedAt -Generation $Generation -VpnConnectionProvider $VpnConnectionProvider -NetAdapterProvider $NetAdapterProvider -NetIPInterfaceProvider $NetIPInterfaceProvider -NetIPAddressProvider $NetIPAddressProvider -NetRouteProvider $NetRouteProvider
+    $dnsConfigurationSummary = Get-DnsConfigurationSummary -DnsServerAddressProvider $DnsServerAddressProvider
     return [pscustomobject]@{
         Vpn = $routeEvidence.Vpn
         Internet = (New-NetworkObservation -Kind internet -Status NOT_IMPLEMENTED -Source phase-05 -ReasonCode deferred-phase-05 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
         Dns = (New-NetworkObservation -Kind dns -Status NOT_IMPLEMENTED -Source phase-09 -ReasonCode deferred-phase-09 -ObservedAt $ObservedAt -ValidFor 0 -Generation $Generation)
+        DnsConfiguration = (Get-DnsConfigurationObservation -Summary $dnsConfigurationSummary -ObservedAt $ObservedAt -Generation $Generation)
+        DnsConfigurationSummary = $dnsConfigurationSummary
+        DnsLeak = (Get-DnsLeakObservationFromEvidence -Evidence unavailable -ObservedAt $ObservedAt -Generation $Generation)
+        Traffic = (Get-TrafficPathObservationFromEvidence -Evidence unavailable -ObservedAt $ObservedAt -Generation $Generation)
         Routing = $routeEvidence.Routing
         # This is intentionally an availability observation, not a WFP call.
         # Phase 06 requires an isolated, authorized Windows validation host
@@ -859,13 +1048,28 @@ function Write-StatusLine {
     Write-Host $Text.PadRight($width) -ForegroundColor $Color
 }
 
-function Format-PublicIpObservation { param($Observation,[int64]$Now,[int64]$Generation); $status=Get-PublicIpObservationStatus $Observation $Now $Generation; if ($status -in @('BASELINE','CURRENT','CHANGED')) { $previous=if ($status -eq 'CHANGED' -and -not [string]::IsNullOrEmpty($Observation.Previous)) { "; previous=$($Observation.Previous)" } else { '' }; return ('{0}: {1} (last-success={2}ms; {3}){4}' -f $Observation.Family.ToUpperInvariant(),$Observation.Current,$Observation.ObservedAt,$status,$previous) }; if (-not [string]::IsNullOrEmpty($Observation.Current)) { return ('{0}: last-known={1} (not current; last-success={2}ms; {3})' -f $Observation.Family.ToUpperInvariant(),$Observation.Current,$Observation.ObservedAt,$status) }; return ('{0}: unavailable ({1})' -f $Observation.Family.ToUpperInvariant(),$Observation.ReasonCode) }
+function Format-PublicIpObservation {
+    param($Observation, [int64]$Now, [int64]$Generation)
+    $status = Get-PublicIpObservationStatus -Observation $Observation -Now $Now -Generation $Generation
+    if ($status -in @('BASELINE', 'CURRENT', 'CHANGED')) {
+        $previous = if ($status -eq 'CHANGED' -and -not [string]::IsNullOrEmpty($Observation.Previous)) { "; previous=$($Observation.Previous)" } else { '' }
+        return ('{0}: {1} (last-success={2}ms; {3}){4}' -f $Observation.Family.ToUpperInvariant(), $Observation.Current, $Observation.ObservedAt, $status, $previous)
+    }
+    if (-not [string]::IsNullOrEmpty($Observation.Current)) {
+        return ('{0}: last-known={1} (not current; last-success={2}ms; {3})' -f $Observation.Family.ToUpperInvariant(), $Observation.Current, $Observation.ObservedAt, $status)
+    }
+    return ('{0}: unavailable ({1})' -f $Observation.Family.ToUpperInvariant(), $Observation.ReasonCode)
+}
 
 function Show-Status {
     param(
         [object[]]$ClaudeProcesses,
         [Parameter(Mandatory = $true)]$VpnObservation,
         [Parameter(Mandatory = $true)]$ProtectionObservation,
+        [Parameter(Mandatory = $true)]$DnsConfigurationObservation,
+        [Parameter(Mandatory = $true)]$DnsConfigurationSummary,
+        [Parameter(Mandatory = $true)]$DnsLeakObservation,
+        [Parameter(Mandatory = $true)]$TrafficObservation,
         [Parameter(Mandatory = $true)]$PublicIpv4Observation,
         [Parameter(Mandatory = $true)]$PublicIpv6Observation,
         [Parameter(Mandatory = $true)][int64]$NetworkNow,
@@ -923,6 +1127,12 @@ function Show-Status {
 
     $protectionStatus = Get-NetworkObservationStatus -Observation $ProtectionObservation -Now (Get-NetworkNowMilliseconds) -Generation $ProtectionObservation.Generation
     Write-StatusLine ('NETWORK ENFORCEMENT: {0} ({1}). No application-level kill switch is active.' -f $protectionStatus, $ProtectionObservation.ReasonCode) Red
+    $dnsConfigurationStatus = Get-NetworkObservationStatus -Observation $DnsConfigurationObservation -Now $NetworkNow -Generation $NetworkGeneration
+    Write-StatusLine ('DNS CONFIGURATION: {0} ({1}); resolvers={2}, IPv4={3}, IPv6={4}, scoped={5}, search={6}, local-stubs={7}. Configuration is not traffic evidence.' -f $dnsConfigurationStatus, $DnsConfigurationObservation.ReasonCode, $DnsConfigurationSummary.ResolverCount, $DnsConfigurationSummary.Ipv4Count, $DnsConfigurationSummary.Ipv6Count, $DnsConfigurationSummary.ScopedCount, $DnsConfigurationSummary.SearchCount, $DnsConfigurationSummary.LocalStubCount) Yellow
+    $dnsLeakStatus = Get-NetworkObservationStatus -Observation $DnsLeakObservation -Now $NetworkNow -Generation $NetworkGeneration
+    $trafficStatus = Get-NetworkObservationStatus -Observation $TrafficObservation -Now $NetworkNow -Generation $NetworkGeneration
+    Write-StatusLine ('DNS LEAK VERIFICATION: {0} ({1}); no absence-of-leak claim without authorized flow evidence.' -f $dnsLeakStatus, $DnsLeakObservation.ReasonCode) Yellow
+    Write-StatusLine ('APPLICATION TRAFFIC PATH: {0} ({1}); route and public-IP evidence do not prove per-application traversal.' -f $trafficStatus, $TrafficObservation.ReasonCode) Yellow
     Write-StatusLine ('PUBLIC IP MONITORING: {0}; {1}; {2}. Public IP never authorizes traffic or proves routing.' -f $PublicIpMonitoring, (Format-PublicIpObservation $PublicIpv4Observation $NetworkNow $NetworkGeneration), (Format-PublicIpObservation $PublicIpv6Observation $NetworkNow $NetworkGeneration)) Yellow
 
     Write-StatusLine ''
@@ -1059,8 +1269,8 @@ $timeZoneEnforcement = -not $NoTimeZone
 $iranHold = $false
 $networkGeneration = 0
 $networkDiagnosticSchedule = New-NetworkDiagnosticSchedule
-$publicIpv4Observation = New-PublicIpObservation ipv4 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled
-$publicIpv6Observation = New-PublicIpObservation ipv6 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled
+$publicIpv4Observation = New-PublicIpObservation -Family ipv4 -Status DISABLED -Current '' -Previous '' -ObservedAt 0 -ValidFor 0 -Source phase-08 -Generation 0 -ReasonCode monitoring-disabled
+$publicIpv6Observation = New-PublicIpObservation -Family ipv6 -Status DISABLED -Current '' -Previous '' -ObservedAt 0 -ValidFor 0 -Source phase-08 -Generation 0 -ReasonCode monitoring-disabled
 
 try {
     [Console]::Clear()
@@ -1071,8 +1281,20 @@ try {
         $networkGeneration++
         $networkNow = Get-NetworkNowMilliseconds
         $networkState = Get-NetworkState -ObservedAt $networkNow -Generation $networkGeneration
-        if ($PublicIpMonitoring -eq 'disabled') { $publicIpv4Observation=Set-PublicIpObservationUnavailable $publicIpv4Observation DISABLED monitoring-disabled $networkNow $NetworkObservationFreshMilliseconds $networkGeneration; $publicIpv6Observation=Set-PublicIpObservationUnavailable $publicIpv6Observation DISABLED monitoring-disabled $networkNow $NetworkObservationFreshMilliseconds $networkGeneration }
-        else { $publicIpv4Observation=Set-PublicIpObservationUnavailable $publicIpv4Observation UNAVAILABLE enforcement-or-route-unverified $networkNow $NetworkObservationFreshMilliseconds $networkGeneration; $publicIpv6Observation=Set-PublicIpObservationUnavailable $publicIpv6Observation UNAVAILABLE enforcement-or-route-unverified $networkNow $NetworkObservationFreshMilliseconds $networkGeneration }
+        if ($PublicIpMonitoring -eq 'disabled') {
+            $publicIpv4Observation = Set-PublicIpObservationUnavailable $publicIpv4Observation DISABLED monitoring-disabled $networkNow $NetworkObservationFreshMilliseconds $networkGeneration
+            $publicIpv6Observation = Set-PublicIpObservationUnavailable $publicIpv6Observation DISABLED monitoring-disabled $networkNow $NetworkObservationFreshMilliseconds $networkGeneration
+        }
+        elseif (Test-PublicIpProbeAllowed $networkState.Vpn $networkState.Routing $networkState.Protection $networkNow $networkGeneration) {
+            # No validated WFP adapter exists in this scope.  Do not add a
+            # route-only HTTP path merely because the setting is enabled.
+            $publicIpv4Observation = Set-PublicIpObservationUnavailable $publicIpv4Observation UNAVAILABLE public-ip-worker-unavailable $networkNow $NetworkObservationFreshMilliseconds $networkGeneration
+            $publicIpv6Observation = Set-PublicIpObservationUnavailable $publicIpv6Observation UNAVAILABLE public-ip-worker-unavailable $networkNow $NetworkObservationFreshMilliseconds $networkGeneration
+        }
+        else {
+            $publicIpv4Observation = Set-PublicIpObservationUnavailable $publicIpv4Observation UNAVAILABLE enforcement-or-route-unverified $networkNow $NetworkObservationFreshMilliseconds $networkGeneration
+            $publicIpv6Observation = Set-PublicIpObservationUnavailable $publicIpv6Observation UNAVAILABLE enforcement-or-route-unverified $networkNow $NetworkObservationFreshMilliseconds $networkGeneration
+        }
         $networkPolicy = Get-NetworkPolicyDecision -VpnObservation $networkState.Vpn -Now $networkNow -Generation $networkGeneration
         $vpnCandidate = ($networkPolicy.Action -eq 'AllowProcess')
         $autoKilled = $false
@@ -1148,7 +1370,7 @@ try {
             $claudeProcesses = @(Get-ClaudeProcesses)
         }
 
-        Show-Status -ClaudeProcesses $claudeProcesses -VpnObservation $networkState.Vpn -ProtectionObservation $networkState.Protection -PublicIpv4Observation $publicIpv4Observation -PublicIpv6Observation $publicIpv6Observation -NetworkNow $networkNow -NetworkGeneration $networkGeneration -NetworkPolicy $networkPolicy -AutoKilled $autoKilled `
+        Show-Status -ClaudeProcesses $claudeProcesses -VpnObservation $networkState.Vpn -ProtectionObservation $networkState.Protection -DnsConfigurationObservation $networkState.DnsConfiguration -DnsConfigurationSummary $networkState.DnsConfigurationSummary -DnsLeakObservation $networkState.DnsLeak -TrafficObservation $networkState.Traffic -PublicIpv4Observation $publicIpv4Observation -PublicIpv6Observation $publicIpv6Observation -NetworkNow $networkNow -NetworkGeneration $networkGeneration -NetworkPolicy $networkPolicy -AutoKilled $autoKilled `
             -AutoKillReason $autoKillReason -CurrentTimeZone $currentTimeZone `
             -TargetTimeZone $targetTimeZone -TimeZoneSynced $timeZoneSynced `
             -TimeZoneChangeFailed $timeZoneChangeFailed -TimeZoneChangedTo $timeZoneChangedTo `

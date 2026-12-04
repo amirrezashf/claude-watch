@@ -14,6 +14,7 @@ Claude Watch is a local, interactive helper. Its current mitigation is process t
 - Profiles and adapter/interface names are only `CANDIDATE` evidence. Phase 04 can emit `VERIFIED` only after operational-address and route/interface correlation, with independent IPv4 and IPv6 policy coverage. Multiple candidates, metric ties, physical fallback, stale, malformed, inaccessible, or incomplete evidence fail closed for the existing process-stop action. This is not network enforcement.
 - Route verification does not validate or block the VPN endpoint transport path, internet reachability, DNS, public IP, application traffic path, more-specific route exceptions, or leaks. `internet`, `dns`, `protection`, and `quality` remain deferred. The status display must not be interpreted as protection, leak prevention, or a kill switch.
 - Phase 08 may hold a public address in memory while the monitor runs. It does not persist or log that address. No endpoint traffic is currently sent because the required independent enforcement adapter is unavailable. A public IP value, including an observed change, does not prove application routing, authorize traffic, detect a leak, or trigger termination.
+- Phase 09 reads configured resolver metadata only long enough to reduce it to counters. DNS configuration, a successful lookup, a route lookup, and public-IP evidence do not establish DNS traffic paths or the absence of leaks. The repository has no authorized DNS/application-flow observer, packet capture, TLS interception, or receiver-side validation, so its live DNS leak and application-path states are `UNAVAILABLE` rather than clean. DNS names, resolver addresses, destinations, and flow metadata are not persistently logged.
 - Time-zone state is not a security signal and changing it is privileged system state. A failed or cancelled change can leave the monitor in a blocked state but does not protect network traffic.
 - The Finder launcher can clone and pull repository content before execution. It has no trusted revision or signature verification. Phase 12 owns its hardening. Do not execute its update or managed-clone paths for tests.
 - Phase 06 is an architecture decision, not a kill switch. The only documented
@@ -45,7 +46,26 @@ rollback command because there is no project-owned policy to remove.
 
 ## Public-IP endpoint boundary (Phase 08)
 
-The shipped defaults are ipify text endpoints, `api.ipify.org` for IPv4 and `api6.ipify.org` for IPv6. They would inherently observe a connecting source address; credentials, user/device IDs, application content, and telemetry are not sent. Configuration accepts only a bounded list of HTTPS host URLs and rejects local hosts and unsafe schemes. Any future active worker must retain certificate validation, explicit address-family selection, no redirects, bounded responses, proxy-policy compliance, 429/`Retry-After` backoff, and the enforcement gate.
+The only shipped defaults are ipify text endpoints: `api.ipify.org` for IPv4
+and `api6.ipify.org` for IPv6. They receive the connecting source address as
+an inherent property of answering the request; do not enable a future active
+worker if that disclosure is unacceptable. Credentials, user/device IDs,
+application content, and telemetry are not sent. Configuration accepts only a
+bounded list of HTTPS host URLs and rejects local hosts and unsafe schemes.
+Future active implementation must preserve TLS certificate validation, an
+explicit IPv4/IPv6 client-family option, no redirects, bounded response size,
+proxy-policy compliance, 429/`Retry-After` backoff, and the enforcement gate.
+
+## DNS and flow-observation boundary (Phase 09)
+
+Any future active DNS or traffic-path verifier requires a separate security and
+privacy review, owned/authorized test infrastructure, bounded collection, a
+fresh generation check, and a validated native enforcement adapter. It must
+not weaken policy or intentionally bypass a VPN to produce a positive control.
+It may collect only the minimum metadata needed for an explicit result and
+must clean up owned resources on cancellation. Encrypted DNS (DoH/DoT), local
+stubs/caches, proxy delegation, QUIC, and system-mediated flows remain
+attribution gaps unless the approved observer can demonstrate their coverage.
 
 ## Reporting a vulnerability
 

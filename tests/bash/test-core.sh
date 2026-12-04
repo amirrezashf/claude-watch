@@ -60,22 +60,74 @@ assert_fails 'malformed network observation rejected' claude_watch_network_obser
 protection_observation=$(claude_watch_network_observation_create protection UNAVAILABLE phase-07 macos-network-extension-unavailable 100 50 7)
 assert_equals 'UNAVAILABLE' "$(claude_watch_network_effective_status "$protection_observation" 120 7)" 'unavailable enforcement is explicit and fresh'
 
+# Phase 08 pure public-IP state never contacts an endpoint.  These fixtures
+# prove address-family validation, baseline/change deduplication, disagreement,
+# stale cache labelling, and the mandatory enforcement gate.
 assert_equals 'true' "$(claude_watch_public_ip_is_global ipv4 8.8.8.8 && printf true || printf false)" 'public IPv4 accepted'
 assert_equals 'true' "$(claude_watch_public_ip_is_global ipv6 2606:4700:4700::1111 && printf true || printf false)" 'public IPv6 accepted'
 assert_fails 'private IPv4 rejected' claude_watch_public_ip_is_global ipv4 10.0.0.1
+assert_fails 'IPv4 documentation address rejected' claude_watch_public_ip_is_global ipv4 203.0.113.8
 assert_fails 'IPv6 loopback rejected' claude_watch_public_ip_is_global ipv6 ::1
-assert_fails 'unsafe endpoint rejected' claude_watch_public_ip_endpoint_list_is_valid 'https://127.0.0.1'
+assert_fails 'IPv6 documentation address rejected' claude_watch_public_ip_is_global ipv6 2001:db8::1
+assert_fails 'family mismatch rejected' claude_watch_public_ip_is_global ipv4 2606:4700:4700::1111
+assert_equals '8.8.8.8' "$(claude_watch_public_ip_normalize_response ipv4 $'8.8.8.8\r')" 'CRLF text response normalized'
+assert_fails 'oversized public-IP response rejected' claude_watch_public_ip_normalize_response ipv4 "$(awk 'BEGIN { for (i = 0; i < 129; i++) printf "x" }')"
+assert_equals 'true' "$(claude_watch_public_ip_endpoint_list_is_valid 'https://api.ipify.org,https://example.com/ip' && printf true || printf false)" 'HTTPS endpoint list accepted'
+assert_fails 'unsafe endpoint scheme rejected' claude_watch_public_ip_endpoint_list_is_valid 'http://127.0.0.1'
+assert_fails 'local endpoint rejected' claude_watch_public_ip_endpoint_list_is_valid 'https://localhost'
+assert_fails 'IP-literal endpoint rejected' claude_watch_public_ip_endpoint_list_is_valid 'https://127.0.0.1'
 public_ipv4=$(claude_watch_public_ip_observation_create ipv4 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled)
 public_ipv4=$(claude_watch_public_ip_observation_apply_success "$public_ipv4" 8.8.8.8 ipify 100 50 7)
-assert_equals 'BASELINE' "$(claude_watch_public_ip_observation_field "$public_ipv4" 2)" 'first public IPv4 is baseline'
-public_ipv4=$(claude_watch_public_ip_observation_apply_success "$public_ipv4" 1.1.1.1 ipify 120 50 7)
-assert_equals 'CHANGED' "$(claude_watch_public_ip_observation_field "$public_ipv4" 2)" 'public IPv4 change detected'
-public_ipv4=$(claude_watch_public_ip_observation_apply_candidates "$public_ipv4" $'ipify|1.1.1.1\nother|8.8.8.8' phase-08 140 50 7)
+assert_equals 'BASELINE' "$(claude_watch_public_ip_observation_field "$public_ipv4" 2)" 'first public IPv4 is a baseline'
+public_ipv4=$(claude_watch_public_ip_observation_apply_success "$public_ipv4" 8.8.8.8 ipify 120 50 7)
+assert_equals 'CURRENT' "$(claude_watch_public_ip_observation_field "$public_ipv4" 2)" 'unchanged public IPv4 is not a duplicate event'
+public_ipv4=$(claude_watch_public_ip_observation_apply_success "$public_ipv4" 1.1.1.1 ipify 140 50 7)
+assert_equals 'CHANGED' "$(claude_watch_public_ip_observation_field "$public_ipv4" 2)" 'comparable public IPv4 change is emitted'
+assert_equals '8.8.8.8' "$(claude_watch_public_ip_observation_field "$public_ipv4" 4)" 'previous public IPv4 retained on change'
+public_ipv4=$(claude_watch_public_ip_observation_apply_candidates "$public_ipv4" $'ipify|1.1.1.1\nother|8.8.8.8' phase-08 160 50 7)
 assert_equals 'INCONSISTENT' "$(claude_watch_public_ip_observation_field "$public_ipv4" 2)" 'endpoint disagreement is not a change'
+assert_equals '1.1.1.1' "$(claude_watch_public_ip_observation_field "$public_ipv4" 3)" 'disagreement preserves last-known address'
+public_ipv4=$(claude_watch_public_ip_observation_apply_candidates "$public_ipv4" 'ipify|10.0.0.1' phase-08 170 50 7)
+assert_equals 'ERROR' "$(claude_watch_public_ip_observation_field "$public_ipv4" 2)" 'invalid endpoint result is explicit failure'
+assert_equals 'STALE' "$(claude_watch_public_ip_observation_status "$public_ipv4" 221 7)" 'cached public IP becomes stale'
 routing_verified_observation=$(claude_watch_network_observation_create routing VERIFIED fixture route-correlated 100 50 7)
 enforced_protection_observation=$(claude_watch_network_observation_create protection ENFORCED fixture adapter-verified 100 50 7)
 assert_fails 'unavailable enforcement blocks public-IP probes' claude_watch_public_ip_probe_allowed "$vpn_verified_observation" "$routing_verified_observation" "$protection_observation" 120 7
-assert_equals 'true' "$(claude_watch_public_ip_probe_allowed "$vpn_verified_observation" "$routing_verified_observation" "$enforced_protection_observation" 120 7 && printf true || printf false)" 'verified routing and enforcement permit public-IP probes'
+assert_equals 'true' "$(claude_watch_public_ip_probe_allowed "$vpn_verified_observation" "$routing_verified_observation" "$enforced_protection_observation" 120 7 && printf true || printf false)" 'only verified routing and enforcement permit public-IP probe dispatch'
+PUBLIC_IP_MONITORING=enabled
+NETWORK_OBSERVATION_FRESH_MS=5000
+CLAUDE_WATCH_VPN_OBSERVATION="$vpn_verified_observation"
+CLAUDE_WATCH_ROUTING_OBSERVATION="$routing_verified_observation"
+CLAUDE_WATCH_PROTECTION_OBSERVATION="$protection_observation"
+claude_watch_initialize_public_ip_observations
+claude_watch_refresh_public_ip_availability 120 7
+assert_equals 'UNAVAILABLE' "$(claude_watch_public_ip_observation_field "$CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION" 2)" 'enabled monitoring remains unavailable without enforcement'
+assert_equals 'enforcement-or-route-unverified' "$(claude_watch_public_ip_observation_field "$CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION" 9)" 'no route-only public-IP probe path exists'
+PUBLIC_IP_MONITORING=disabled
+
+# Phase 09 fixtures are pure: a resolver configuration never becomes flow
+# evidence, and only an explicitly supplied authorized observer result can
+# produce a limited observed-path verdict.
+dns_configuration_summary=$(printf '%s\n' \
+    'resolver #1' \
+    '  search domain[0] : corp.example' \
+    '  nameserver[0] : 10.0.0.53' \
+    '  if_index : 14 (utun3)' \
+    'resolver #2' \
+    '  nameserver[0] : 2001:db8:53::53' | claude_watch_dns_configuration_summary)
+assert_equals '2|1|1|1|1|0' "$dns_configuration_summary" 'DNS configuration counters preserve no resolver values'
+assert_equals 'true' "$(claude_watch_dns_configuration_summary_is_valid "$dns_configuration_summary" && printf true || printf false)" 'DNS configuration summary is valid'
+dns_configuration_observation=$(claude_watch_dns_configuration_observation_from_summary "$dns_configuration_summary" 100 50 7)
+assert_equals 'CANDIDATE' "$(claude_watch_network_observation_field "$dns_configuration_observation" 2)" 'configured resolvers are not treated as observed traffic'
+assert_equals 'ERROR' "$(claude_watch_network_observation_field "$(claude_watch_dns_leak_observation_from_evidence unauthorized 100 50 7)" 2)" 'unauthorized DNS flow is a confirmed violation'
+assert_equals 'VERIFIED' "$(claude_watch_network_observation_field "$(claude_watch_dns_leak_observation_from_evidence approved-split 100 50 7)" 2)" 'approved split-DNS exception is not a leak'
+assert_equals 'UNAVAILABLE' "$(claude_watch_network_observation_field "$(claude_watch_dns_leak_observation_from_evidence unavailable 100 50 7)" 2)" 'missing DNS-flow visibility is never clean'
+assert_equals 'ERROR' "$(claude_watch_network_observation_field "$(claude_watch_traffic_path_observation_from_evidence unauthorized 100 50 7)" 2)" 'unauthorized application egress is a confirmed violation'
+assert_equals 'UNKNOWN' "$(claude_watch_network_observation_field "$(claude_watch_traffic_path_observation_from_evidence delegated 100 50 7)" 2)" 'delegated application flow stays unknown'
+assert_equals 'UNAVAILABLE' "$(claude_watch_network_observation_field "$(claude_watch_traffic_path_observation_from_evidence unavailable 100 50 7)" 2)" 'missing app-flow visibility is never clean'
+assert_fails 'malformed DNS configuration summary rejected' claude_watch_dns_configuration_summary_is_valid '1|2|0|0|0|0'
+assert_fails 'route-only evidence cannot dispatch Phase 09 active probes' claude_watch_phase09_active_probe_allowed "$vpn_verified_observation" "$routing_verified_observation" "$protection_observation" 120 7
+assert_equals 'true' "$(claude_watch_phase09_active_probe_allowed "$vpn_verified_observation" "$routing_verified_observation" "$enforced_protection_observation" 120 7 && printf true || printf false)" 'only verified routing and enforcement permit Phase 09 active probes'
 
 policy_nonce='0123456789abcdef0123456789abcdef'
 prepared_policy=$(claude_watch_enforcement_policy_prepare 12 "$policy_nonce" VERIFIED utun3 VERIFIED VERIFIED VERIFIED tcp-udp none 7 7)
@@ -144,6 +196,7 @@ scutil() {
     case "$1:${2:-}" in
         --nc:list) printf 'Connected services in the current set:\n* (Connected) \"Fixture VPN\"\n' ;;
         --nwi:) printf 'Network interfaces: en0, utun3\n' ;;
+        --dns:) printf 'resolver #1\n  nameserver[0] : 10.0.0.53\n  if_index : 14 (utun3)\n' ;;
     esac
 }
 netstat() {
@@ -182,6 +235,9 @@ claude_watch_collect_vpn_observation 200 9
 assert_equals 'ERROR' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2)" 'command failures are not silently treated as disconnected'
 claude_watch_collect_network_state 200 9
 assert_equals 'UNAVAILABLE' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_PROTECTION_OBSERVATION" 2)" 'state collection reports unavailable enforcement without invoking an adapter'
+assert_equals 'ERROR' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_DNS_CONFIGURATION_OBSERVATION" 2)" 'DNS configuration collection failure is explicit and distinct from health'
+assert_equals 'UNAVAILABLE' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_DNS_LEAK_OBSERVATION" 2)" 'live DNS leak verification stays unavailable without flow observer'
+assert_equals 'UNAVAILABLE' "$(claude_watch_network_observation_field "$CLAUDE_WATCH_TRAFFIC_OBSERVATION" 2)" 'live application path verification stays unavailable without flow observer'
 
 signals=''
 kill() {

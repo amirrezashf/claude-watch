@@ -597,11 +597,70 @@ claude_watch_collect_network_state() {
     # process-stop policy must never be rendered as network enforcement.
     CLAUDE_WATCH_PROTECTION_OBSERVATION=$(claude_watch_network_observation_create protection UNAVAILABLE phase-07 macos-network-extension-unavailable "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
     CLAUDE_WATCH_QUALITY_OBSERVATION=$(claude_watch_network_observation_create quality UNKNOWN phase-05 diagnostic-pending "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
+    claude_watch_collect_phase09_observations "$now" "$generation"
 }
 
-claude_watch_initialize_public_ip_observations() { CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION=$(claude_watch_public_ip_observation_create ipv4 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled) || return 1; CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION=$(claude_watch_public_ip_observation_create ipv6 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled); }
-claude_watch_refresh_public_ip_availability() { local now="$1" generation="$2" status reason; if [[ "$PUBLIC_IP_MONITORING" == disabled ]]; then status=DISABLED; reason=monitoring-disabled; elif claude_watch_public_ip_probe_allowed "$CLAUDE_WATCH_VPN_OBSERVATION" "$CLAUDE_WATCH_ROUTING_OBSERVATION" "$CLAUDE_WATCH_PROTECTION_OBSERVATION" "$now" "$generation"; then status=UNAVAILABLE; reason=public-ip-worker-unavailable; else status=UNAVAILABLE; reason=enforcement-or-route-unverified; fi; CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION=$(claude_watch_public_ip_observation_mark_unavailable "$CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION" "$status" "$reason" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1; CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION=$(claude_watch_public_ip_observation_mark_unavailable "$CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION" "$status" "$reason" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation"); }
-claude_watch_render_public_ip_observation() { local label="$1" record="$2" now="$3" generation="$4" status current previous observed reason; status=$(claude_watch_public_ip_observation_status "$record" "$now" "$generation"); current=$(claude_watch_public_ip_observation_field "$record" 3); previous=$(claude_watch_public_ip_observation_field "$record" 4); observed=$(claude_watch_public_ip_observation_field "$record" 5); reason=$(claude_watch_public_ip_observation_field "$record" 9); if [[ "$status" == BASELINE || "$status" == CURRENT || "$status" == CHANGED ]]; then printf '%s: %s (last-success=%sms; %s)' "$label" "$current" "$observed" "$status"; [[ "$status" != CHANGED || -z "$previous" ]] || printf '; previous=%s' "$previous"; elif [[ -n "$current" ]]; then printf '%s: last-known=%s (not current; last-success=%sms; %s)' "$label" "$current" "$observed" "$status"; else printf '%s: unavailable (%s)' "$label" "$reason"; fi; }
+claude_watch_collect_phase09_observations() {
+    local now="$1" generation="$2" dns_output
+
+    # `scutil --dns` is configuration evidence only. It is read-only and its
+    # address/domain values are reduced immediately to counters so diagnostics
+    # do not retain sensitive resolver metadata.
+    if dns_output=$(scutil --dns 2>/dev/null); then
+        CLAUDE_WATCH_DNS_CONFIGURATION_SUMMARY=$(printf '%s\n' "$dns_output" | claude_watch_dns_configuration_summary)
+        CLAUDE_WATCH_DNS_CONFIGURATION_OBSERVATION=$(claude_watch_dns_configuration_observation_from_summary "$CLAUDE_WATCH_DNS_CONFIGURATION_SUMMARY" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
+    else
+        CLAUDE_WATCH_DNS_CONFIGURATION_SUMMARY='0|0|0|0|0|0'
+        CLAUDE_WATCH_DNS_CONFIGURATION_OBSERVATION=$(claude_watch_network_observation_create dns ERROR scutil-dns dns-configuration-unavailable "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
+    fi
+
+    # No product-owned capture/flow-attribution adapter exists.  In particular,
+    # do not infer a DNS or application path from resolver configuration,
+    # route lookup, public IP, or successful connectivity diagnostics.
+    CLAUDE_WATCH_DNS_LEAK_OBSERVATION=$(claude_watch_dns_leak_observation_from_evidence unavailable "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
+    CLAUDE_WATCH_TRAFFIC_OBSERVATION=$(claude_watch_traffic_path_observation_from_evidence unavailable "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation")
+}
+
+claude_watch_initialize_public_ip_observations() {
+    CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION=$(claude_watch_public_ip_observation_create ipv4 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled) || return 1
+    CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION=$(claude_watch_public_ip_observation_create ipv6 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled)
+}
+
+# Phase 08 intentionally has no route-only escape hatch.  The current product
+# has no validated native enforcement adapter, so even an explicit `enabled`
+# setting only reports the honest unavailable state and starts no DNS/HTTP work.
+claude_watch_refresh_public_ip_availability() {
+    local now="$1" generation="$2" status reason
+    if [[ "$PUBLIC_IP_MONITORING" == disabled ]]; then
+        status=DISABLED
+        reason=monitoring-disabled
+    elif claude_watch_public_ip_probe_allowed "$CLAUDE_WATCH_VPN_OBSERVATION" "$CLAUDE_WATCH_ROUTING_OBSERVATION" "$CLAUDE_WATCH_PROTECTION_OBSERVATION" "$now" "$generation"; then
+        status=UNAVAILABLE
+        reason=public-ip-worker-unavailable
+    else
+        status=UNAVAILABLE
+        reason=enforcement-or-route-unverified
+    fi
+    CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION=$(claude_watch_public_ip_observation_mark_unavailable "$CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION" "$status" "$reason" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
+    CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION=$(claude_watch_public_ip_observation_mark_unavailable "$CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION" "$status" "$reason" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation")
+}
+
+claude_watch_render_public_ip_observation() {
+    local label="$1" record="$2" now="$3" generation="$4" status current previous observed reason
+    status=$(claude_watch_public_ip_observation_status "$record" "$now" "$generation")
+    current=$(claude_watch_public_ip_observation_field "$record" 3)
+    previous=$(claude_watch_public_ip_observation_field "$record" 4)
+    observed=$(claude_watch_public_ip_observation_field "$record" 5)
+    reason=$(claude_watch_public_ip_observation_field "$record" 9)
+    if [[ "$status" == BASELINE || "$status" == CURRENT || "$status" == CHANGED ]]; then
+        printf '%s: %s (last-success=%sms; %s)' "$label" "$current" "$observed" "$status"
+        [[ "$status" != CHANGED || -z "$previous" ]] || printf '; previous=%s' "$previous"
+    elif [[ -n "$current" ]]; then
+        printf '%s: last-known=%s (not current; last-success=%sms; %s)' "$label" "$current" "$observed" "$status"
+    else
+        printf '%s: unavailable (%s)' "$label" "$reason"
+    fi
+}
 
 claude_watch_set_connectivity_unknown() {
     local now="$1" generation="$2" reason="$3"
@@ -876,6 +935,7 @@ CLAUDE_WATCH_DIAGNOSTIC_PID=''
 CLAUDE_WATCH_DIAGNOSTIC_DIR=''
 CLAUDE_WATCH_DIAGNOSTIC_STARTED_AT=0
 CLAUDE_WATCH_NETWORK_FINGERPRINT=''
+CLAUDE_WATCH_DNS_CONFIGURATION_SUMMARY='0|0|0|0|0|0'
 claude_watch_initialize_public_ip_observations || exit 2
 
 while true; do
@@ -901,7 +961,7 @@ while true; do
         CLAUDE_WATCH_VPN_OBSERVATION=$(claude_watch_network_observation_create vpn ERROR monitor observation-collection-failed \
             "$network_now" "$NETWORK_OBSERVATION_FRESH_MS" "$CLAUDE_WATCH_NETWORK_GENERATION")
     fi
-    network_fingerprint="$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2):$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 4):$(claude_watch_network_observation_field "$CLAUDE_WATCH_ROUTING_OBSERVATION" 2):$(claude_watch_network_observation_field "$CLAUDE_WATCH_ROUTING_OBSERVATION" 4):${CLAUDE_WATCH_VPN_INTERFACE_OBSERVED:-}"
+    network_fingerprint="$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2):$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 4):$(claude_watch_network_observation_field "$CLAUDE_WATCH_ROUTING_OBSERVATION" 2):$(claude_watch_network_observation_field "$CLAUDE_WATCH_ROUTING_OBSERVATION" 4):${CLAUDE_WATCH_VPN_INTERFACE_OBSERVED:-}:$CLAUDE_WATCH_DNS_CONFIGURATION_SUMMARY"
     if [[ "$network_fingerprint" != "$CLAUDE_WATCH_NETWORK_FINGERPRINT" ]]; then
         CLAUDE_WATCH_NETWORK_GENERATION=$((CLAUDE_WATCH_NETWORK_GENERATION + 1))
         CLAUDE_WATCH_NETWORK_FINGERPRINT="$network_fingerprint"
@@ -1060,6 +1120,18 @@ while true; do
     dns_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_DNS_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     quality_reason=$(claude_watch_network_observation_field "$CLAUDE_WATCH_QUALITY_OBSERVATION" 4)
     printf '\033[2K%b\n' "${YELLOW}${BOLD}CONNECTIVITY: ${connectivity_status} (${connectivity_reason}); DNS: ${dns_status}; diagnosis: ${quality_reason}. Route evidence remains separate; no protection or leak claim.${RESET}"
+    dns_configuration_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_DNS_CONFIGURATION_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
+    dns_configuration_reason=$(claude_watch_network_observation_field "$CLAUDE_WATCH_DNS_CONFIGURATION_OBSERVATION" 4)
+    IFS='|' read -r dns_resolvers dns_ipv4 dns_ipv6 dns_scoped dns_search dns_local_stubs <<EOF
+$CLAUDE_WATCH_DNS_CONFIGURATION_SUMMARY
+EOF
+    printf '\033[2K%b\n' "${YELLOW}${BOLD}DNS CONFIGURATION: ${dns_configuration_status} (${dns_configuration_reason}); resolvers=${dns_resolvers}, IPv4=${dns_ipv4}, IPv6=${dns_ipv6}, scoped=${dns_scoped}, search=${dns_search}, local-stubs=${dns_local_stubs}. Configuration is not traffic evidence.${RESET}"
+    dns_leak_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_DNS_LEAK_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
+    dns_leak_reason=$(claude_watch_network_observation_field "$CLAUDE_WATCH_DNS_LEAK_OBSERVATION" 4)
+    traffic_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_TRAFFIC_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
+    traffic_reason=$(claude_watch_network_observation_field "$CLAUDE_WATCH_TRAFFIC_OBSERVATION" 4)
+    printf '\033[2K%b\n' "${YELLOW}${BOLD}DNS LEAK VERIFICATION: ${dns_leak_status} (${dns_leak_reason}); no absence-of-leak claim without authorized flow evidence.${RESET}"
+    printf '\033[2K%b\n' "${YELLOW}${BOLD}APPLICATION TRAFFIC PATH: ${traffic_status} (${traffic_reason}); route and public-IP evidence do not prove per-application traversal.${RESET}"
     protection_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_PROTECTION_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     protection_reason=$(claude_watch_network_observation_field "$CLAUDE_WATCH_PROTECTION_OBSERVATION" 4)
     printf '\033[2K%b\n' "${RED}${BOLD}NETWORK ENFORCEMENT: ${protection_status} (${protection_reason}). No application-level kill switch is active.${RESET}"

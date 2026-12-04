@@ -22,13 +22,13 @@ The two entry points own platform command invocation, terminal input, time-zone 
 4. If a confirmed target is present while the current policy is unsafe, run the bounded, revalidated termination sequence.
 5. Render status and wait up to two seconds for a key.
 
-This flow is polling-based. It has no event-driven network invalidation, firewall enforcement, telemetry, persistent state, or background service. Phase 05 adds a short-lived macOS diagnostic worker only after route verification; it has a bounded overall budget, single-flight state, cancellation on exit, and result-generation/routing revalidation. Phase 08 adds pure in-memory public-IP observation state but starts no public-IP worker while enforcement is unavailable.
+This flow is polling-based. It has no event-driven network invalidation, firewall enforcement, telemetry, persistent state, or background service. Phase 05 adds a short-lived macOS diagnostic worker only after route verification; it has a bounded overall budget, single-flight state, cancellation on exit, and result-generation/routing revalidation. Phase 08 adds pure, in-memory public-IP observation state but starts no public-IP worker while enforcement is unavailable.
 
 ## Network-state contract (Phase 03)
 
 Each observation has seven fields: `kind`, `status`, `source`, `reason-code`, monotonic observation time, validity window, and network generation. Command output and exception text are diagnostic data and are not placed in terminal messages or treated as evidence.
 
-`kind` is one of `vpn`, `internet`, `dns`, `routing`, `protection`, or `quality`. `status` is one of `UNKNOWN`, `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `STALE`, `NOT_IMPLEMENTED`, or `UNAVAILABLE`.
+`kind` is one of `vpn`, `internet`, `dns`, `routing`, `protection`, or `quality`. `status` is one of `UNKNOWN`, `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `STALE`, `NOT_IMPLEMENTED`, `UNAVAILABLE`, or adapter-only `ENFORCED`.
 
 - `CANDIDATE` is a positive profile/interface/adapter signal but is never authorization. Phase 04 emits `VERIFIED` only for route/interface/address-correlated evidence.
 - `ABSENT` means every attempted source completed and produced no candidate. `ERROR` means required evidence failed; `UNKNOWN` means it was ambiguous, inaccessible, or insufficient. An invalid, expired, future-dated, or generation-mismatched record reduces to `STALE`.
@@ -36,7 +36,36 @@ Each observation has seven fields: `kind`, `status`, `source`, `reason-code`, mo
 
 ## Public-IP observation contract (Phase 08)
 
-IPv4 and IPv6 use distinct records with current/previous successful values, monotonic time, freshness, source, generation, and reason. `BASELINE` is the first valid value; `CHANGED` requires a later comparable valid value; equal results are `CURRENT`. Invalid, mismatched-family, malformed, local, reserved, multicast, documentation, or non-global values are rejected. Endpoint disagreement is `INCONSISTENT`, not a change, and stale/failing state never presents cached data as current. Probe dispatch requires fresh `VERIFIED` VPN and routing observations and native-adapter `ENFORCED` protection for the same generation. The present `UNAVAILABLE` adapter fails this gate, so no DNS or endpoint traffic is started.
+IPv4 and IPv6 use distinct records: `family`, state, current and previous successful values, monotonic observation time, validity window, endpoint source, network generation, and reason code. `BASELINE` is the first valid value; `CHANGED` is emitted only when a later comparable valid value differs; a subsequent equal result is `CURRENT`. Invalid/mismatched-family, malformed, private, loopback, link-local, documentation, multicast, reserved, or otherwise non-global values are rejected. Candidate endpoint disagreement yields `INCONSISTENT` and preserves the last-known value rather than claiming a change. A failed, obsolete, or expired result is `ERROR`/`STALE`; cached data is labelled not-current.
+
+The model is deliberately outside `NetworkPolicyDecision`. Probe dispatch requires fresh `VERIFIED` VPN and routing observations plus a distinct, native-adapter `ENFORCED` protection observation for the same generation. The present `UNAVAILABLE` adapter fails that gate, so no DNS resolution, HTTP request, redirect, proxy handling, worker, or endpoint traffic is started. This avoids using a route check as a substitute for enforcement.
+
+## DNS and application-flow evidence contract (Phase 09)
+
+DNS health (`dns` from Phase 05), DNS configuration, DNS leak evidence, and
+application traffic-path evidence are independent records. A configuration
+summary is short-lived and contains counters only: configured resolvers by
+IPv4/IPv6 family, interface-scoped resolvers, search domains where the platform
+reports them, and local stubs. macOS creates it from `scutil --dns`; Windows
+creates the available count-only view from `Get-DnsClientServerAddress` and
+labels its unavailable search-suffix view explicitly. Neither command observes
+a packet or proves which resolver a client chose.
+
+The pure DNS evidence model maps `unauthorized` to `ERROR`, `approved` and
+`approved-split` to limited `VERIFIED` observations, `unknown` to `UNKNOWN`,
+and missing visibility to `UNAVAILABLE`. The traffic model similarly maps an
+attributed unauthorized application flow to `ERROR`, a selected-tunnel flow to
+limited `VERIFIED`, delegated/ambiguous attribution to `UNKNOWN`, and no flow
+observer to `UNAVAILABLE`. `VERIFIED` means only that an authorized observer
+reported the stated measured event; it never proves the absence of other leaks.
+
+No current monitor path supplies those evidence tokens: it has no signed flow
+provider, packet capture, receiver-side observer, or enforced policy. The live
+macOS and Windows states are intentionally `UNAVAILABLE`. A future active
+observer must be separately authorized, bounded, generation-checked, privacy
+reviewed, and gated by fresh `VERIFIED` VPN/routing plus real adapter
+`ENFORCED` status. It must not delay the fast process safety path or replace
+the Phase 07 enforcement contract.
 
 ## Connectivity diagnostics (Phase 05)
 

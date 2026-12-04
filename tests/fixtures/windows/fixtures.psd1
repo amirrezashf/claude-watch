@@ -28,4 +28,8 @@
         @{ InterfaceIndex = 7; AddressFamily = 'IPv4'; DestinationPrefix = '0.0.0.0/0'; RouteMetric = 50; State = 'Alive' },
         @{ InterfaceIndex = 7; AddressFamily = 'IPv6'; DestinationPrefix = '::/0'; RouteMetric = 50; State = 'Alive' }
     )
+    DnsServerAddresses = @(
+        @{ InterfaceIndex = 42; ServerAddresses = @('10.8.0.53', '2001:db8:53::53') },
+        @{ InterfaceIndex = 7; ServerAddresses = @('127.0.0.1') }
+    )
 }

@@ -51,7 +51,38 @@ exists.
 
 ## Phase 08 boundary
 
-`CLAUDE_WATCH_PUBLIC_IP_MONITORING` defaults to `disabled`. Enabling it only reports the capability gate; it cannot cause a request while `protection` is `UNAVAILABLE`. IPv4/IPv6 endpoint lists accept one to three safe HTTPS host URLs and default to `https://api.ipify.org` and `https://api6.ipify.org`. Do not add a direct `curl`, `Invoke-WebRequest`, proxy bypass, redirect follow, DNS bypass, or route-only exception before a native adapter can truthfully report `ENFORCED`.
+`CLAUDE_WATCH_PUBLIC_IP_MONITORING` defaults to `disabled`. It may be set to
+`enabled` only to make the terminal report the capability gate; it does not
+cause a request while `protection` is `UNAVAILABLE`. The independent IPv4 and
+IPv6 endpoint lists accept one to three safe HTTPS host URLs and default to
+`https://api.ipify.org` and `https://api6.ipify.org`. The cadence is separate
+from the fast safety loop: `CLAUDE_WATCH_PUBLIC_IP_INTERVAL_MS` is at least
+30000 (default 300000), timeout is bounded by that interval, and retry is
+bounded. Do not add a direct `curl`, `Invoke-WebRequest`, proxy bypass,
+redirect follow, DNS bypass, or route-only exception before a native adapter
+can make the `ENFORCED` result truthful.
+
+## Phase 09 isolated-lab boundary
+
+Native macOS enforcement remains cancelled and Windows work remains out of
+scope. Do not run a capture or active probe on a normal workstation. Before a
+separately authorized lab session, run the read-only preflight with explicit,
+operator-attested values:
+
+```bash
+CLAUDE_WATCH_LAB_AUTHORIZED=yes \
+CLAUDE_WATCH_LAB_PHYSICAL_INTERFACE=en9 \
+CLAUDE_WATCH_LAB_TUNNEL_INTERFACE=utun9 \
+CLAUDE_WATCH_LAB_DNS_DOMAIN=phase09-lab.example.test \
+CLAUDE_WATCH_LAB_TRAFFIC_HOST=traffic.phase09-lab.example.test \
+bash ./tools/check-phase09-lab-readiness.sh
+```
+
+`PREPARED` means only that supplied labels and local prerequisites passed. It
+does not attest isolation, endpoint ownership, tunnel routing, source-process
+attribution, capture permission, or enforcement. Every live session needs a
+new explicit confirmation, a metadata-only capture filter limited to owned
+test traffic, bounded duration, cleanup proof, and receiver-side evidence.
 
 ## Official references
 
@@ -63,8 +94,10 @@ exists.
 - [GNU Bash `SECONDS`](https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html) — Bash 3.2 fallback timing is system-clock-derived; a backwards observation is rejected as stale. macOS prefers the locally available `Time::HiRes` monotonic clock when present.
 - [Microsoft `Stopwatch`](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.stopwatch.gettimestamp) — Windows uses elapsed stopwatch time for observation freshness and terminal refresh deadlines rather than `Get-Date` wall-clock deadlines.
 - [Microsoft `Stop-Job`](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/stop-job?view=powershell-5.1) and [Remove-Job](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/remove-job?view=powershell-5.1) — future Windows diagnostic workers must be stopped and removed. Phase 03 starts no jobs; its scheduler is only a tested state contract.
-- [ipify API](https://www.ipify.org/) — default text endpoints; `api6.ipify.org` fails when IPv6 is unavailable. No active request is made in this phase.
-- [IANA IPv4 registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) and [IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) — Phase 08 rejects local, documentation, multicast, reserved, and non-global address classes.
+- [ipify API](https://www.ipify.org/) — the documented text defaults are `api.ipify.org` for IPv4 and `api6.ipify.org` for IPv6; the IPv6 endpoint fails when IPv6 is unavailable. Its API documentation says no visitor information is logged, but an endpoint still necessarily observes a connecting IP, so no active request is made in this phase.
+- [curl options](https://curl.se/docs/manpage.html) — `-4`/`-6`, HTTPS protocol restriction, bounded transfers, TLS validation, and zero redirects are required future-worker controls; the current Phase 08 model invokes none of them.
+- [IANA IPv4 special-purpose registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) and [IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) — Phase 08 rejects local, documentation, multicast, reserved, and other non-global classes rather than treating address syntax alone as public evidence.
+- [HTTP `Retry-After`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After) — a future active worker must back off from 429/503 responses; no current worker parses this header because no public requests are dispatched.
 - [Apple Network Extension entitlement](https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.developer.networking.networkextension), [TN3134 deployment guidance](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment), and [`NEFilterFlow`](https://developer.apple.com/documentation/networkextension/nefilterflow) — a macOS content filter is a system extension from macOS 10.15 and needs product-owned entitlement, signing/provisioning, and deployment validation.
 - [Microsoft WFP overview](https://learn.microsoft.com/en-us/windows/win32/fwp/windows-filtering-platform-start-page), [per-layer conditions](https://learn.microsoft.com/en-us/windows/win32/fwp/filtering-conditions-available-at-each-filtering-layer), [ALE stateful filtering](https://learn.microsoft.com/en-us/windows/win32/fwp/ale-stateful-filtering), and [transactions](https://learn.microsoft.com/en-us/windows/win32/fwp/transaction-management) — WFP is the only Windows candidate, not a claim that the required policy has been implemented or validated.
 - [Git: git-merge-base](https://git-scm.com/docs/git-merge-base) — fork/upstream ancestry comparison.

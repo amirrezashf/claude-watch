@@ -236,7 +236,7 @@ claude_watch_count_records() {
 # separately so that implementation details never become terminal claims.
 claude_watch_network_kind_is_valid() {
     case "$1" in
-        vpn|internet|dns|routing|protection|quality) return 0 ;;
+        vpn|internet|dns|routing|protection|quality|traffic) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -339,62 +339,321 @@ claude_watch_network_effective_status() {
     printf '%s' "$status"
 }
 
-# Public-IP observations deliberately use a separate contract. A public
+# Public-IP observations deliberately use a separate contract.  A public
 # address is sensitive local state, so it is held in memory only and is never
 # folded into VPN, routing, connectivity, or process-policy evidence.
-# record: family|status|current|previous|observed-monotonic-ms|valid-for-ms|source|generation|reason-code
-claude_watch_public_ip_family_is_valid() { [[ "$1" == ipv4 || "$1" == ipv6 ]]; }
-claude_watch_public_ip_status_is_valid() { case "$1" in DISABLED|UNAVAILABLE|BASELINE|CURRENT|CHANGED|STALE|ERROR|INCONSISTENT) return 0 ;; *) return 1 ;; esac; }
+# record:
+# family|status|current|previous|observed-monotonic-ms|valid-for-ms|source|generation|reason-code
+claude_watch_public_ip_family_is_valid() {
+    [[ "$1" == ipv4 || "$1" == ipv6 ]]
+}
+
+claude_watch_public_ip_status_is_valid() {
+    case "$1" in
+        DISABLED|UNAVAILABLE|BASELINE|CURRENT|CHANGED|STALE|ERROR|INCONSISTENT) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 claude_watch_public_ipv4_is_global() {
     local address="$1" a b c d value
     IFS='.' read -r a b c d <<EOF
 $address
 EOF
     [[ -n "$a" && -n "$b" && -n "$c" && -n "$d" ]] || return 1
-    for value in "$a" "$b" "$c" "$d"; do [[ "$value" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1; (( value <= 255 )) || return 1; done
+    for value in "$a" "$b" "$c" "$d"; do
+        [[ "$value" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+        (( value <= 255 )) || return 1
+    done
+
+    # Reject private, loopback, link-local, documentation, benchmarking,
+    # multicast, reserved, and other non-globally-reachable special ranges.
     (( a != 0 && a != 10 && a != 127 && a < 224 )) || return 1
-    (( !(a == 100 && b >= 64 && b <= 127) )) || return 1; (( !(a == 169 && b == 254) )) || return 1; (( !(a == 172 && b >= 16 && b <= 31) )) || return 1
-    (( !(a == 192 && b == 0) )) || return 1; (( !(a == 192 && b == 31 && c == 196) )) || return 1; (( !(a == 192 && b == 52 && c == 193) )) || return 1; (( !(a == 192 && b == 88 && c == 99) )) || return 1; (( !(a == 192 && b == 168) )) || return 1; (( !(a == 192 && b == 175 && c == 48) )) || return 1; (( !(a == 198 && (b == 18 || b == 19)) )) || return 1; (( !(a == 198 && b == 51 && c == 100) )) || return 1; (( !(a == 203 && b == 0 && c == 113) )) || return 1
+    (( !(a == 100 && b >= 64 && b <= 127) )) || return 1
+    (( !(a == 169 && b == 254) )) || return 1
+    (( !(a == 172 && b >= 16 && b <= 31) )) || return 1
+    (( !(a == 192 && b == 0) )) || return 1
+    (( !(a == 192 && b == 31 && c == 196) )) || return 1
+    (( !(a == 192 && b == 52 && c == 193) )) || return 1
+    (( !(a == 192 && b == 88 && c == 99) )) || return 1
+    (( !(a == 192 && b == 168) )) || return 1
+    (( !(a == 192 && b == 175 && c == 48) )) || return 1
+    (( !(a == 198 && (b == 18 || b == 19)) )) || return 1
+    (( !(a == 198 && b == 51 && c == 100) )) || return 1
+    (( !(a == 203 && b == 0 && c == 113) )) || return 1
 }
+
 claude_watch_public_ipv6_is_global() {
-    local address="$1"; [[ "$address" != *%* ]] || return 1
-    perl -MSocket=AF_INET6,inet_pton -e 'my $p=inet_pton(AF_INET6,shift) or exit 1; my @b=unpack("C16",$p); my $z=!(scalar grep {$_ != 0} @b); my $l=!(scalar grep {$_ != 0} @b[0..14]) && $b[15] == 1; my $m=!(scalar grep {$_ != 0} @b[0..9]) && $b[10] == 255 && $b[11] == 255; exit 1 if $z || $l || $m; exit 1 if ($b[0]&0xfe)==0xfc; exit 1 if $b[0]==0xfe && ($b[1]&0xc0)==0x80; exit 1 if $b[0]==0xff; exit 1 if $b[0]==0x20 && $b[1]==0x01 && $b[2]==0x0d && $b[3]==0xb8; exit 1 unless ($b[0]&0xe0)==0x20;' "$address"
+    local address="$1"
+    [[ "$address" != *%* ]] || return 1
+    perl -MSocket=AF_INET6,inet_pton -e '
+        my $packed = inet_pton(AF_INET6, shift) or exit 1;
+        my @b = unpack("C16", $packed);
+        my $zero = !(scalar grep { $_ != 0 } @b);
+        my $loopback = !(scalar grep { $_ != 0 } @b[0..14]) && $b[15] == 1;
+        my $v4mapped = !(scalar grep { $_ != 0 } @b[0..9]) && $b[10] == 255 && $b[11] == 255;
+        exit 1 if $zero || $loopback || $v4mapped;
+        exit 1 if ($b[0] & 0xfe) == 0xfc;                 # unique local
+        exit 1 if $b[0] == 0xfe && ($b[1] & 0xc0) == 0x80; # link local
+        exit 1 if $b[0] == 0xff;                           # multicast
+        exit 1 if $b[0] == 0x20 && $b[1] == 0x01 && $b[2] == 0x0d && $b[3] == 0xb8; # documentation
+        exit 1 unless ($b[0] & 0xe0) == 0x20;             # global unicast
+    ' "$address"
 }
-claude_watch_public_ip_is_global() { case "$1" in ipv4) claude_watch_public_ipv4_is_global "$2" ;; ipv6) claude_watch_public_ipv6_is_global "$2" ;; *) return 1 ;; esac; }
+
+claude_watch_public_ip_is_global() {
+    local family="$1" address="$2"
+    case "$family" in
+        ipv4) claude_watch_public_ipv4_is_global "$address" ;;
+        ipv6) claude_watch_public_ipv6_is_global "$address" ;;
+        *) return 1 ;;
+    esac
+}
+
 claude_watch_public_ip_endpoint_list_is_valid() {
     local endpoints="$1" endpoint host count=0
     [[ -n "$endpoints" && "$endpoints" =~ ^[A-Za-z0-9.:,/_~?=%-]+$ ]] || return 1
     while IFS= read -r endpoint; do
-        [[ -n "$endpoint" && "$endpoint" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*([/][A-Za-z0-9._~?=%/-]*)?$ ]] || return 1
-        host=${endpoint#https://}; host=${host%%/*}
+        [[ -n "$endpoint" ]] || return 1
+        [[ "$endpoint" =~ ^https://[A-Za-z0-9][A-Za-z0-9.-]*([/][A-Za-z0-9._~?=%/-]*)?$ ]] || return 1
+        host=${endpoint#https://}
+        host=${host%%/*}
         [[ "$host" != localhost && "$host" != *.local && "$host" != *..* && "$host" != .* && "$host" != *. && "$host" =~ [A-Za-z] ]] || return 1
-        count=$((count + 1)); (( count <= 3 )) || return 1
+        count=$((count + 1))
+        (( count <= 3 )) || return 1
     done <<EOF
 $(printf '%s' "$endpoints" | tr ',' '\n')
 EOF
     (( count > 0 ))
 }
-claude_watch_public_ip_observation_field() { [[ "$2" =~ ^[1-9]$ ]] || return 1; printf '%s\n' "$1" | awk -F '|' -v field="$2" 'NF == 9 { print $field }'; }
+
+claude_watch_public_ip_observation_field() {
+    local record="$1" field="$2"
+    [[ "$field" =~ ^[1-9]$ ]] || return 1
+    printf '%s\n' "$record" | awk -F '|' -v field="$field" 'NF == 9 { print $field }'
+}
+
 claude_watch_public_ip_observation_create() {
     local family="$1" status="$2" current="$3" previous="$4" observed_at="$5" valid_for="$6" source="$7" generation="$8" reason="$9"
-    claude_watch_public_ip_family_is_valid "$family" && claude_watch_public_ip_status_is_valid "$status" && { [[ -z "$current" ]] || claude_watch_public_ip_is_global "$family" "$current"; } && { [[ -z "$previous" ]] || claude_watch_public_ip_is_global "$family" "$previous"; } && claude_watch_network_nonnegative_integer "$observed_at" && claude_watch_network_nonnegative_integer "$valid_for" && claude_watch_network_safe_token "$source" && claude_watch_network_nonnegative_integer "$generation" && claude_watch_network_safe_token "$reason" || return 1
-    case "$status" in BASELINE|CURRENT|CHANGED) [[ -n "$current" ]] || return 1 ;; esac
+    claude_watch_public_ip_family_is_valid "$family" || return 1
+    claude_watch_public_ip_status_is_valid "$status" || return 1
+    [[ -z "$current" ]] || claude_watch_public_ip_is_global "$family" "$current" || return 1
+    [[ -z "$previous" ]] || claude_watch_public_ip_is_global "$family" "$previous" || return 1
+    claude_watch_network_nonnegative_integer "$observed_at" || return 1
+    claude_watch_network_nonnegative_integer "$valid_for" || return 1
+    claude_watch_network_safe_token "$source" || return 1
+    claude_watch_network_nonnegative_integer "$generation" || return 1
+    claude_watch_network_safe_token "$reason" || return 1
+    case "$status" in
+        BASELINE|CURRENT|CHANGED) [[ -n "$current" ]] || return 1 ;;
+        *) : ;;
+    esac
     printf '%s|%s|%s|%s|%s|%s|%s|%s|%s' "$family" "$status" "$current" "$previous" "$observed_at" "$valid_for" "$source" "$generation" "$reason"
 }
-claude_watch_public_ip_observation_is_valid() { local f s c p o v src g r; IFS='|' read -r f s c p o v src g r <<EOF
-$1
+
+claude_watch_public_ip_observation_is_valid() {
+    local record="$1" family status current previous observed_at valid_for source generation reason
+    IFS='|' read -r family status current previous observed_at valid_for source generation reason <<EOF
+$record
 EOF
- [[ -n "$r" ]] && claude_watch_public_ip_observation_create "$f" "$s" "$c" "$p" "$o" "$v" "$src" "$g" "$r" >/dev/null; }
-claude_watch_public_ip_observation_status() { local o v g; claude_watch_public_ip_observation_is_valid "$1" || { printf ERROR; return; }; o=$(claude_watch_public_ip_observation_field "$1" 5); v=$(claude_watch_public_ip_observation_field "$1" 6); g=$(claude_watch_public_ip_observation_field "$1" 8); if [[ "$g" != "$3" || "$2" -lt "$o" || $(( $2 - o )) -gt "$v" ]]; then printf STALE; else claude_watch_public_ip_observation_field "$1" 2; fi; }
-claude_watch_public_ip_observation_apply_success() { local r="$1" a="$2" src="$3" now="$4" valid="$5" gen="$6" f c p; claude_watch_public_ip_observation_is_valid "$r" || return 1; f=$(claude_watch_public_ip_observation_field "$r" 1); claude_watch_public_ip_is_global "$f" "$a" || return 1; c=$(claude_watch_public_ip_observation_field "$r" 3); p=$(claude_watch_public_ip_observation_field "$r" 4); if [[ -z "$c" ]]; then claude_watch_public_ip_observation_create "$f" BASELINE "$a" '' "$now" "$valid" "$src" "$gen" initial-observation; elif [[ "$c" == "$a" ]]; then claude_watch_public_ip_observation_create "$f" CURRENT "$a" "$p" "$now" "$valid" "$src" "$gen" unchanged-observation; else claude_watch_public_ip_observation_create "$f" CHANGED "$a" "$c" "$now" "$valid" "$src" "$gen" address-changed; fi; }
-claude_watch_public_ip_normalize_response() { local f="$1" response="$2" address; (( ${#response} <= 128 )) || return 1; address=${response%$'\r'}; [[ -n "$address" && "$address" != *$'\r'* && "$address" != *$'\n'* && "$address" != *' '* && "$address" != *$'\t'* ]] || return 1; claude_watch_public_ip_is_global "$f" "$address" || return 1; printf '%s' "$address"; }
-claude_watch_public_ip_select_consensus() { local f="$1" cs="$2" src a selected='' count=0; while IFS='|' read -r src a; do [[ -n "$src" && -n "$a" ]] || continue; claude_watch_network_safe_token "$src" || continue; a=$(claude_watch_public_ip_normalize_response "$f" "$a") || continue; if [[ -z "$selected" ]]; then selected="$a"; elif [[ "$selected" != "$a" ]]; then return 2; fi; count=$((count+1)); done <<EOF
-$cs
+    [[ -n "$reason" ]] || return 1
+    claude_watch_public_ip_observation_create "$family" "$status" "$current" "$previous" "$observed_at" "$valid_for" "$source" "$generation" "$reason" >/dev/null
+}
+
+claude_watch_public_ip_observation_status() {
+    local record="$1" now="$2" generation="$3" observed_at valid_for record_generation
+    claude_watch_public_ip_observation_is_valid "$record" || { printf 'ERROR'; return 0; }
+    claude_watch_network_nonnegative_integer "$now" && claude_watch_network_nonnegative_integer "$generation" || { printf 'ERROR'; return 0; }
+    observed_at=$(claude_watch_public_ip_observation_field "$record" 5)
+    valid_for=$(claude_watch_public_ip_observation_field "$record" 6)
+    record_generation=$(claude_watch_public_ip_observation_field "$record" 8)
+    if [[ "$record_generation" != "$generation" || "$now" -lt "$observed_at" || $((now - observed_at)) -gt "$valid_for" ]]; then
+        printf 'STALE'
+    else
+        claude_watch_public_ip_observation_field "$record" 2
+    fi
+}
+
+# Prints a replacement observation.  The first success is a baseline, while a
+# changed address is emitted once as CHANGED; a repeated success becomes
+# CURRENT and does not duplicate the event.
+claude_watch_public_ip_observation_apply_success() {
+    local record="$1" address="$2" source="$3" now="$4" valid_for="$5" generation="$6"
+    local family current previous
+    claude_watch_public_ip_observation_is_valid "$record" || return 1
+    family=$(claude_watch_public_ip_observation_field "$record" 1)
+    claude_watch_public_ip_is_global "$family" "$address" || return 1
+    current=$(claude_watch_public_ip_observation_field "$record" 3)
+    previous=$(claude_watch_public_ip_observation_field "$record" 4)
+    if [[ -z "$current" ]]; then
+        claude_watch_public_ip_observation_create "$family" BASELINE "$address" '' "$now" "$valid_for" "$source" "$generation" initial-observation
+    elif [[ "$current" == "$address" ]]; then
+        claude_watch_public_ip_observation_create "$family" CURRENT "$address" "$previous" "$now" "$valid_for" "$source" "$generation" unchanged-observation
+    else
+        claude_watch_public_ip_observation_create "$family" CHANGED "$address" "$current" "$now" "$valid_for" "$source" "$generation" address-changed
+    fi
+}
+
+# Curl command substitution removes a terminal LF.  A terminal CR from a
+# CRLF text response is accepted; all other whitespace/control data and any
+# body over 128 bytes are rejected before address classification.
+claude_watch_public_ip_normalize_response() {
+    local family="$1" response="$2" address
+    (( ${#response} <= 128 )) || return 1
+    address=${response%$'\r'}
+    [[ -n "$address" && "$address" != *$'\r'* && "$address" != *$'\n'* && "$address" != *' '* && "$address" != *$'\t'* ]] || return 1
+    claude_watch_public_ip_is_global "$family" "$address" || return 1
+    printf '%s' "$address"
+}
+
+# Candidate records are source|address lines supplied by a future bounded
+# worker.  A family mismatch or invalid response never becomes evidence.  Two
+# distinct valid answers are an explicit disagreement, never an IP change.
+claude_watch_public_ip_select_consensus() {
+    local family="$1" candidates="$2" source address selected='' count=0
+    while IFS='|' read -r source address; do
+        [[ -n "$source" && -n "$address" ]] || continue
+        claude_watch_network_safe_token "$source" || continue
+        address=$(claude_watch_public_ip_normalize_response "$family" "$address") || continue
+        if [[ -z "$selected" ]]; then
+            selected="$address"
+        elif [[ "$selected" != "$address" ]]; then
+            return 2
+        fi
+        count=$((count + 1))
+    done <<EOF
+$candidates
 EOF
- (( count > 0 )) || return 1; printf '%s' "$selected"; }
-claude_watch_public_ip_observation_mark_unavailable() { local r="$1" s="$2" reason="$3" now="$4" valid="$5" gen="$6" f c p src; [[ "$s" == DISABLED || "$s" == UNAVAILABLE || "$s" == STALE || "$s" == ERROR || "$s" == INCONSISTENT ]] || return 1; claude_watch_public_ip_observation_is_valid "$r" || return 1; f=$(claude_watch_public_ip_observation_field "$r" 1); c=$(claude_watch_public_ip_observation_field "$r" 3); p=$(claude_watch_public_ip_observation_field "$r" 4); src=$(claude_watch_public_ip_observation_field "$r" 7); claude_watch_public_ip_observation_create "$f" "$s" "$c" "$p" "$now" "$valid" "$src" "$gen" "$reason"; }
-claude_watch_public_ip_observation_apply_candidates() { local r="$1" cs="$2" src="$3" now="$4" valid="$5" gen="$6" selected result; selected=$(claude_watch_public_ip_select_consensus "$(claude_watch_public_ip_observation_field "$r" 1)" "$cs"); result=$?; case "$result" in 0) claude_watch_public_ip_observation_apply_success "$r" "$selected" "$src" "$now" "$valid" "$gen" ;; 1) claude_watch_public_ip_observation_mark_unavailable "$r" ERROR all-endpoints-failed "$now" "$valid" "$gen" ;; 2) claude_watch_public_ip_observation_mark_unavailable "$r" INCONSISTENT endpoint-disagreement "$now" "$valid" "$gen" ;; *) return 1 ;; esac; }
-claude_watch_public_ip_probe_allowed() { [[ "$(claude_watch_network_effective_status "$1" "$4" "$5")" == VERIFIED ]] && [[ "$(claude_watch_network_effective_status "$2" "$4" "$5")" == VERIFIED ]] && [[ "$(claude_watch_network_effective_status "$3" "$4" "$5")" == ENFORCED ]]; }
+    (( count > 0 )) || return 1
+    printf '%s' "$selected"
+}
+
+claude_watch_public_ip_observation_apply_candidates() {
+    local record="$1" candidates="$2" source="$3" now="$4" valid_for="$5" generation="$6"
+    local selected result
+    selected=$(claude_watch_public_ip_select_consensus "$(claude_watch_public_ip_observation_field "$record" 1)" "$candidates")
+    result=$?
+    case "$result" in
+        0) claude_watch_public_ip_observation_apply_success "$record" "$selected" "$source" "$now" "$valid_for" "$generation" ;;
+        1) claude_watch_public_ip_observation_mark_unavailable "$record" ERROR all-endpoints-failed "$now" "$valid_for" "$generation" ;;
+        2) claude_watch_public_ip_observation_mark_unavailable "$record" INCONSISTENT endpoint-disagreement "$now" "$valid_for" "$generation" ;;
+        *) return 1 ;;
+    esac
+}
+
+claude_watch_public_ip_observation_mark_unavailable() {
+    local record="$1" status="$2" reason="$3" now="$4" valid_for="$5" generation="$6"
+    local family current previous source
+    [[ "$status" == DISABLED || "$status" == UNAVAILABLE || "$status" == STALE || "$status" == ERROR || "$status" == INCONSISTENT ]] || return 1
+    claude_watch_public_ip_observation_is_valid "$record" || return 1
+    family=$(claude_watch_public_ip_observation_field "$record" 1)
+    current=$(claude_watch_public_ip_observation_field "$record" 3)
+    previous=$(claude_watch_public_ip_observation_field "$record" 4)
+    source=$(claude_watch_public_ip_observation_field "$record" 7)
+    claude_watch_public_ip_observation_create "$family" "$status" "$current" "$previous" "$now" "$valid_for" "$source" "$generation" "$reason"
+}
+
+# A probe is permitted only with independently fresh route/VPN evidence and a
+# real enforcement adapter.  A route lookup alone can never authorize traffic.
+claude_watch_public_ip_probe_allowed() {
+    local vpn="$1" routing="$2" protection="$3" now="$4" generation="$5"
+    [[ "$(claude_watch_network_effective_status "$vpn" "$now" "$generation")" == VERIFIED ]] &&
+        [[ "$(claude_watch_network_effective_status "$routing" "$now" "$generation")" == VERIFIED ]] &&
+        [[ "$(claude_watch_network_effective_status "$protection" "$now" "$generation")" == ENFORCED ]]
+}
+
+# Phase 09 keeps DNS configuration, DNS health, DNS-flow evidence, and
+# application-flow evidence separate.  Configuration is useful context but is
+# never proof that a resolver was contacted.  The summary intentionally keeps
+# only counters: resolver addresses, domains, and names do not leave the
+# short-lived command output.
+# record: resolver-count|ipv4-count|ipv6-count|scoped-count|search-count|local-stub-count
+claude_watch_dns_configuration_summary() {
+    awk '
+        /^[[:space:]]*resolver #[0-9]+/ { resolvers++ }
+        /^[[:space:]]*nameserver\[[0-9]+\][[:space:]]*:/ {
+            server=$NF
+            if (server ~ /:/) { ipv6++ } else { ipv4++ }
+            if (server == "::1" || server ~ /^127\./) { local_stubs++ }
+        }
+        /^[[:space:]]*if_index[[:space:]]*:/ { scoped++ }
+        /^[[:space:]]*search domain\[[0-9]+\][[:space:]]*:/ { searches++ }
+        END {
+            printf "%d|%d|%d|%d|%d|%d", resolvers + 0, ipv4 + 0, ipv6 + 0, scoped + 0, searches + 0, local_stubs + 0
+        }
+    '
+}
+
+claude_watch_dns_configuration_summary_is_valid() {
+    local record="$1" resolvers ipv4 ipv6 scoped searches local_stubs extra value
+    IFS='|' read -r resolvers ipv4 ipv6 scoped searches local_stubs extra <<EOF
+$record
+EOF
+    [[ -z "$extra" ]] || return 1
+    for value in "$resolvers" "$ipv4" "$ipv6" "$scoped" "$searches" "$local_stubs"; do
+        claude_watch_network_nonnegative_integer "$value" || return 1
+    done
+    (( ipv4 + ipv6 <= resolvers )) || return 1
+    (( local_stubs <= resolvers && scoped <= resolvers && searches <= resolvers ))
+}
+
+claude_watch_dns_configuration_observation_from_summary() {
+    local summary="$1" now="$2" valid_for="$3" generation="$4" resolvers ignored
+    claude_watch_network_nonnegative_integer "$now" || return 1
+    claude_watch_network_nonnegative_integer "$valid_for" || return 1
+    claude_watch_network_nonnegative_integer "$generation" || return 1
+    if ! claude_watch_dns_configuration_summary_is_valid "$summary"; then
+        claude_watch_network_observation_create dns ERROR scutil-dns dns-configuration-malformed "$now" "$valid_for" "$generation"
+        return 0
+    fi
+    IFS='|' read -r resolvers ignored <<EOF
+$summary
+EOF
+    if [[ "$resolvers" == 0 ]]; then
+        claude_watch_network_observation_create dns ABSENT scutil-dns no-configured-resolvers "$now" "$valid_for" "$generation"
+    else
+        claude_watch_network_observation_create dns CANDIDATE scutil-dns configured-resolvers-observed "$now" "$valid_for" "$generation"
+    fi
+}
+
+# These classifiers accept only a result from a future documented, authorized
+# observation adapter.  They are deliberately pure so fixture tests can prove
+# that a configured resolver, route lookup, or a successful lookup cannot be
+# upgraded into a clean leak/path verdict.
+claude_watch_dns_leak_observation_from_evidence() {
+    local evidence="$1" now="$2" valid_for="$3" generation="$4"
+    claude_watch_network_nonnegative_integer "$now" || return 1
+    claude_watch_network_nonnegative_integer "$valid_for" || return 1
+    claude_watch_network_nonnegative_integer "$generation" || return 1
+    case "$evidence" in
+        unauthorized) claude_watch_network_observation_create dns ERROR phase-09 confirmed-unauthorized-dns-flow "$now" "$valid_for" "$generation" ;;
+        approved) claude_watch_network_observation_create dns VERIFIED phase-09 no-unauthorized-dns-observed "$now" "$valid_for" "$generation" ;;
+        approved-split) claude_watch_network_observation_create dns VERIFIED phase-09 approved-split-dns-exception "$now" "$valid_for" "$generation" ;;
+        unknown) claude_watch_network_observation_create dns UNKNOWN phase-09 dns-flow-attribution-incomplete "$now" "$valid_for" "$generation" ;;
+        unavailable) claude_watch_network_observation_create dns UNAVAILABLE phase-09 dns-flow-visibility-unavailable "$now" "$valid_for" "$generation" ;;
+        *) return 1 ;;
+    esac
+}
+
+claude_watch_traffic_path_observation_from_evidence() {
+    local evidence="$1" now="$2" valid_for="$3" generation="$4"
+    claude_watch_network_nonnegative_integer "$now" || return 1
+    claude_watch_network_nonnegative_integer "$valid_for" || return 1
+    claude_watch_network_nonnegative_integer "$generation" || return 1
+    case "$evidence" in
+        unauthorized) claude_watch_network_observation_create traffic ERROR phase-09 confirmed-unauthorized-application-egress "$now" "$valid_for" "$generation" ;;
+        tunnel) claude_watch_network_observation_create traffic VERIFIED phase-09 app-flow-on-selected-tunnel "$now" "$valid_for" "$generation" ;;
+        delegated|unknown) claude_watch_network_observation_create traffic UNKNOWN phase-09 application-flow-attribution-incomplete "$now" "$valid_for" "$generation" ;;
+        unavailable) claude_watch_network_observation_create traffic UNAVAILABLE phase-09 application-flow-visibility-unavailable "$now" "$valid_for" "$generation" ;;
+        *) return 1 ;;
+    esac
+}
+
+# An active verifier must meet the same strict gate as public-IP probing.  The
+# current monitor has no such adapter and therefore never dispatches one.
+claude_watch_phase09_active_probe_allowed() {
+    claude_watch_public_ip_probe_allowed "$@"
+}
 
 # The Phase 04 policy remains fail-closed only for the existing local
 # process-stop behavior.  A profile, adapter, or interface candidate can never

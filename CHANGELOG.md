@@ -1,9 +1,37 @@
 # Changelog
 
+## Unreleased — Phase 09 (partial, traffic-level verification unavailable)
+
+- Added read-only, count-only DNS configuration observations and independent
+  deterministic models for DNS leak evidence and application traffic-path
+  evidence on macOS and Windows. Configuration, DNS health, leak evidence,
+  traffic-path evidence, routing, public IP, and enforcement remain separate.
+- Added fixtures for scoped configuration, IPv4/IPv6 counters, local stubs,
+  approved split-DNS exceptions, confirmed unauthorized egress, ambiguous
+  delegation, unavailable visibility, and the strict Phase 07 probe gate.
+- Added an opt-in, read-only isolated-lab preflight with deterministic tests.
+  It requires explicit operator attestation, distinct named interfaces, and
+  owned test endpoint labels, but never captures, resolves, transmits, starts
+  a container, or changes networking.
+- Did not capture traffic, resolve a test name, contact a DNS/HTTP endpoint,
+  install a component/rule, inspect TLS, persist sensitive metadata, or claim
+  an absence of leaks or verified application traversal. Live flow-level
+  verification is explicitly `UNAVAILABLE` pending a separately authorized,
+  validated observer and traffic-level evidence.
+
 ## Unreleased — Phase 08 (partial, active monitoring blocked)
 
-- Added in-memory IPv4/IPv6 validation, baseline/change/stale/disagreement state, safe endpoint configuration, terminal status, and the verified-route plus `ENFORCED` adapter dispatch gate.
-- Did not send a public-IP request, change route/DNS/proxy/firewall settings, persist/log an address, or claim a VPN/application-traffic/leak result. Active probing remains unavailable until a validated native enforcement adapter exists.
+- Added separate in-memory IPv4/IPv6 observation contracts, public-address
+  validation, baseline/change deduplication, stale-cache labelling, endpoint
+  disagreement handling, bounded safe HTTPS endpoint configuration, and
+  concise terminal status on macOS and Windows.
+- Added deterministic Bash and Windows fixture coverage for family validation,
+  baseline/change behavior, disagreement, stale state, configuration, and the
+  mandatory verified-route plus `ENFORCED` adapter dispatch gate.
+- Did not send a public-IP request, change a route/DNS/proxy/firewall setting,
+  persist/log an address, or claim a VPN/application-traffic/leak result.
+  Active probing remains unavailable until a separately validated native
+  enforcement adapter and platform traffic proof exist.
 
 ## Unreleased — Phase 07 (blocked enforcement implementation)
 

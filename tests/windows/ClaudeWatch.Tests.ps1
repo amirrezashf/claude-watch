@@ -76,20 +76,52 @@ Assert-Equal 'VERIFIED' $routeEvidence.Routing.Status 'route evidence is reporte
 Assert-Equal 'AllowProcess' (Get-NetworkPolicyDecision -VpnObservation $routeEvidence.Vpn -Now 120 -Generation 7).Action 'verified policy allows existing process behavior'
 $incompleteRouteEvidence = Get-RouteVerifiedVpnObservation -ObservedAt 100 -Generation 7 -VpnConnectionProvider { param($AllUser) $Fixtures.VpnConnections } -NetAdapterProvider { [pscustomobject]$Fixtures.VpnAdapter } -NetIPInterfaceProvider { $Fixtures.NetIPInterfaces | ForEach-Object { [pscustomobject]$_ } } -NetIPAddressProvider { $Fixtures.NetIPAddresses | ForEach-Object { [pscustomobject]$_ } } -NetRouteProvider { @($Fixtures.NetRoutes | Where-Object { $_.AddressFamily -ne 'IPv6' } | ForEach-Object { [pscustomobject]$_ }) }
 Assert-Equal 'CANDIDATE' $incompleteRouteEvidence.Vpn.Status 'missing IPv6 coverage is not verified'
-$networkState = Get-NetworkState -ObservedAt 100 -Generation 7 -CommandAvailable { param($Name) $false } -CimAdapterProvider { @() } -NetAdapterProvider { [pscustomobject]$Fixtures.VpnAdapter } -NetIPInterfaceProvider { $Fixtures.NetIPInterfaces | ForEach-Object { [pscustomobject]$_ } } -NetIPAddressProvider { $Fixtures.NetIPAddresses | ForEach-Object { [pscustomobject]$_ } } -NetRouteProvider { $Fixtures.NetRoutes | ForEach-Object { [pscustomobject]$_ } }
+$networkState = Get-NetworkState -ObservedAt 100 -Generation 7 -CommandAvailable { param($Name) $false } -CimAdapterProvider { @() } -NetAdapterProvider { [pscustomobject]$Fixtures.VpnAdapter } -NetIPInterfaceProvider { $Fixtures.NetIPInterfaces | ForEach-Object { [pscustomobject]$_ } } -NetIPAddressProvider { $Fixtures.NetIPAddresses | ForEach-Object { [pscustomobject]$_ } } -NetRouteProvider { $Fixtures.NetRoutes | ForEach-Object { [pscustomobject]$_ } } -DnsServerAddressProvider { $Fixtures.DnsServerAddresses | ForEach-Object { [pscustomobject]$_ } }
 Assert-Equal 'NOT_IMPLEMENTED' $networkState.Internet.Status 'internet probe is explicitly deferred'
 Assert-Equal 'UNAVAILABLE' $networkState.Protection.Status 'network enforcement availability is explicit'
+Assert-Equal 'CANDIDATE' $networkState.DnsConfiguration.Status 'DNS configuration is distinct from flow evidence'
+Assert-Equal 3 $networkState.DnsConfigurationSummary.ResolverCount 'DNS configuration retains resolver count only'
+Assert-Equal 'UNAVAILABLE' $networkState.DnsLeak.Status 'DNS leak verification is unavailable without flow observer'
+Assert-Equal 'UNAVAILABLE' $networkState.Traffic.Status 'application path verification is unavailable without flow observer'
 
+# Phase 08 stays pure in Windows fixtures: no HTTP, DNS, firewall, or process
+# side effect is needed to validate public-IP state and its enforcement gate.
 Assert-True (Test-PublicIpAddress -Family ipv4 -Address '8.8.8.8') 'public IPv4 accepted'
 Assert-True (Test-PublicIpAddress -Family ipv6 -Address '2606:4700:4700::1111') 'public IPv6 accepted'
 Assert-True (-not (Test-PublicIpAddress -Family ipv4 -Address '10.0.0.1')) 'private IPv4 rejected'
-Assert-True (-not (Test-PublicIpEndpointList 'https://127.0.0.1')) 'unsafe endpoint rejected'
-$publicIpv4 = New-PublicIpObservation ipv4 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled
+Assert-True (-not (Test-PublicIpAddress -Family ipv6 -Address '::1')) 'IPv6 loopback rejected'
+Assert-Equal '8.8.8.8' (ConvertTo-PublicIpResponse -Family ipv4 -Response "8.8.8.8`r") 'CRLF text response normalized'
+Assert-True ($null -eq (ConvertTo-PublicIpResponse -Family ipv4 -Response ('x' * 129))) 'oversized public-IP response rejected'
+Assert-True (Test-PublicIpEndpointList 'https://api.ipify.org,https://example.com/ip') 'safe HTTPS endpoints accepted'
+Assert-True (-not (Test-PublicIpEndpointList 'http://127.0.0.1')) 'unsafe endpoint rejected'
+Assert-True (-not (Test-PublicIpEndpointList 'https://127.0.0.1')) 'IP-literal endpoint rejected'
+$publicIpv4 = New-PublicIpObservation -Family ipv4 -Status DISABLED -Current '' -Previous '' -ObservedAt 0 -ValidFor 0 -Source phase-08 -Generation 0 -ReasonCode monitoring-disabled
 $publicIpv4 = Update-PublicIpObservationSuccess $publicIpv4 '8.8.8.8' ipify 100 50 7
 Assert-Equal 'BASELINE' $publicIpv4.Status 'first public IPv4 is baseline'
+$publicIpv4 = Update-PublicIpObservationSuccess $publicIpv4 '8.8.8.8' ipify 120 50 7
+Assert-Equal 'CURRENT' $publicIpv4.Status 'unchanged public IPv4 deduplicated'
+$publicIpv4 = Update-PublicIpObservationSuccess $publicIpv4 '1.1.1.1' ipify 140 50 7
+Assert-Equal 'CHANGED' $publicIpv4.Status 'public IPv4 change detected'
+Assert-Equal '8.8.8.8' $publicIpv4.Previous 'previous public IPv4 retained'
+$publicIpv4 = Update-PublicIpObservationCandidates $publicIpv4 @([pscustomobject]@{ Source = 'ipify'; Address = '1.1.1.1' }, [pscustomobject]@{ Source = 'other'; Address = '8.8.8.8' }) phase-08 160 50 7
+Assert-Equal 'INCONSISTENT' $publicIpv4.Status 'endpoint disagreement is not a change'
+Assert-Equal 'STALE' (Get-PublicIpObservationStatus $publicIpv4 211 7) 'stale public IP cache is labelled'
 $enforcedProtection = New-NetworkObservation -Kind protection -Status ENFORCED -Source fixture -ReasonCode adapter-verified -ObservedAt 100 -ValidFor 50 -Generation 7
 Assert-True (-not (Test-PublicIpProbeAllowed $routeEvidence.Vpn $routeEvidence.Routing $networkState.Protection 120 7)) 'unavailable enforcement blocks public-IP probes'
-Assert-True (Test-PublicIpProbeAllowed $routeEvidence.Vpn $routeEvidence.Routing $enforcedProtection 120 7) 'verified routing and enforcement permit public-IP probes'
+Assert-True (Test-PublicIpProbeAllowed $routeEvidence.Vpn $routeEvidence.Routing $enforcedProtection 120 7) 'verified routing and enforcement permit public-IP probe dispatch'
+
+# Phase 09 fixtures prove classification only. They do not resolve names,
+# inspect traffic, change networking, or invoke a local capture.
+$dnsSummary = Get-DnsConfigurationSummary -DnsServerAddressProvider { $Fixtures.DnsServerAddresses | ForEach-Object { [pscustomobject]$_ } }
+Assert-Equal 3 $dnsSummary.ResolverCount 'DNS summary counts configured resolvers without exposing addresses'
+Assert-Equal 2 $dnsSummary.Ipv4Count 'DNS summary retains IPv4 family count'
+Assert-Equal 1 $dnsSummary.Ipv6Count 'DNS summary retains IPv6 family count'
+Assert-Equal 'ERROR' (Get-DnsLeakObservationFromEvidence -Evidence unauthorized -ObservedAt 100 -Generation 7).Status 'unauthorized DNS flow is a confirmed violation'
+Assert-Equal 'VERIFIED' (Get-DnsLeakObservationFromEvidence -Evidence approved-split -ObservedAt 100 -Generation 7).Status 'approved split-DNS exception is not a leak'
+Assert-Equal 'UNAVAILABLE' (Get-DnsLeakObservationFromEvidence -Evidence unavailable -ObservedAt 100 -Generation 7).Status 'missing DNS-flow visibility is never clean'
+Assert-Equal 'ERROR' (Get-TrafficPathObservationFromEvidence -Evidence unauthorized -ObservedAt 100 -Generation 7).Status 'unauthorized app egress is a confirmed violation'
+Assert-Equal 'UNKNOWN' (Get-TrafficPathObservationFromEvidence -Evidence delegated -ObservedAt 100 -Generation 7).Status 'delegated app traffic remains unknown'
+Assert-Equal 'UNAVAILABLE' (Get-TrafficPathObservationFromEvidence -Evidence unavailable -ObservedAt 100 -Generation 7).Status 'missing app-flow visibility is never clean'
 
 $schedule = New-NetworkDiagnosticSchedule
 Assert-True (Start-NetworkDiagnosticSchedule -Schedule $schedule -Now 100 -Generation 7 -Interval 50) 'diagnostic schedule starts'

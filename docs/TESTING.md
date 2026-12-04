@@ -10,10 +10,11 @@ All tests must be deterministic and non-destructive. They must not start the int
 | --- | --- | --- | --- |
 | macOS | `bash -n ./lib/claude-watch-core.sh` | Bash syntax | PASS locally |
 | macOS | `bash -n ./claude-watch.sh` | Bash entry-point syntax | PASS locally |
-| macOS | `bash ./tests/bash/test-core.sh` | Fixture parsing, identity selection, mocked termination, freshness/generation guards, routing, Phase 05 classifications, Phase 07 enforcement availability, and Phase 08 public-IP validation/state/gate fixtures | PASS locally (Phase 08) |
+| macOS | `bash ./tests/bash/test-core.sh` | Fixture parsing, identity selection, mocked termination, freshness/generation guards, route-interface correlation, Phase 05 classifications, explicit Phase 07 enforcement-unavailable state, Phase 08 IPv4/IPv6 validation, and Phase 09 DNS configuration, split-DNS exception, violation, unknown, and unavailable flow-evidence models | PASS locally (Phase 09) |
 | macOS | `bash ./tests/bash/test-enforcement-readiness.sh` | Read-only Phase 07 prerequisite preflight and its conservative blocked result | PASS locally (Phase 07) |
+| macOS | `bash ./tests/bash/test-phase09-lab-readiness.sh` | Phase 09 isolated-lab preflight fixture; explicit operator attestation, distinct interfaces, owned endpoint labels, and no-capture boundary | PASS locally (Phase 09) |
 | macOS | `bash ./claude-watch.sh --self-test` | Deterministic time-zone, verified-routing policy/scheduler, and enforcement-unavailable logic | PASS locally (Phase 07) |
-| Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1` | AppX identity, route/interface/metric fixtures, IPv6-incomplete fail-closed behavior, stale/generation/scheduler transitions, provider failures, mocked graceful/forced termination | NOT RUN — explicitly excluded by the current project scope |
+| Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1` | AppX identity, route/interface/metric fixtures, Phase 08 public-IP pure state/gate fixtures, Phase 09 count-only DNS configuration and flow-evidence models, stale/generation/scheduler transitions, provider failures, mocked graceful/forced termination | NOT RUN — explicitly excluded by the current project scope |
 | Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest` | AppX identity, time-zone, and structured-state logic | NOT RUN — explicitly excluded by the current project scope |
 | GitHub Actions | Compatibility workflow | Portable Bash regression checks | PASS — [run 47115139524](https://github.com/amirrezashf/claude-watch/actions/runs/47115139524) on `ac09c063c728d6132998d5989085affc489f9577` |
 | macOS | Phase 06 read-only capability inspection | OS/architecture, installed command paths, PF permission boundary, system-extension inventory, application-firewall state | PASS as observation only — macOS 27.2.1/arm64; no privilege or configuration was changed |
@@ -29,7 +30,8 @@ The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evide
 - `tests/fixtures/windows/fixtures.psd1` supplies AppX package, process, VPN, and adapter data.
 - `tests/windows/ClaudeWatch.Tests.ps1` injects package/process providers that return fixtures or throw controlled errors; graceful termination, forced termination, and sleep use in-memory mocks.
 - Phase 04 fixture tests use injected numeric times and local command/provider mocks. They cover candidate versus verified semantics, IPv4 default and OpenVPN split-default handling, required IPv6 coverage, physical fallback, multiple-tunnel ambiguity, explicit selection, stale/generation behavior, malformed/provider failure behavior, timeout, cancellation, and duplicate diagnostic scheduling. No test starts a worker, changes a network setting, or performs an internet/DNS/public-IP probe.
-- Phase 05 classifier fixtures do not contact public endpoints. Phase 08 state/gate helpers are deterministic and must not resolve DNS, call HTTP, follow redirects, alter networking, or capture packets. Active validation remains blocked by the missing enforcement adapter; Windows execution remains outside the project scope.
+- Phase 05 classifier fixtures do not contact public endpoints. Phase 08 fixtures use only injected strings and observations: they validate public IPv4/IPv6 versus private/reserved/mismatched values, baseline/change deduplication, disagreement, stale cache labelling, and the requirement for fresh verified VPN/routing plus `ENFORCED` protection before dispatch. They do not resolve DNS, call HTTP, follow redirects, parse `Retry-After`, use a proxy, alter a firewall, or capture packets. Authorized real-network validation was not run: the active probe is intentionally blocked by missing enforcement, and starting the interactive monitor would inspect the current route/VPN and may terminate real Claude processes. ShellCheck and Windows PowerShell were unavailable on the local host; Windows execution also remains outside the project scope.
+- Phase 09 Bash fixtures parse representative `scutil --dns` format into counters only and prove the conservative evidence classifiers. Windows fixtures inject `Get-DnsClientServerAddress`-shaped objects. They do not query a resolver, create a unique name, contact an endpoint, inspect a flow, run `Get-NetTCPConnection`/`Get-NetUDPEndpoint`, capture packets, decrypt TLS, change DNS/VPN/proxy/firewall settings, or inspect a real process. Consequently, fixture success does not validate DNS leak detection or application traversal on a host.
 - Phase 07 fixture coverage verifies only that unavailable enforcement is
   represented explicitly and cannot be mistaken for route verification. It
   does not mock or claim a native adapter, packet blocking, existing-flow
@@ -43,6 +45,11 @@ The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evide
   repository prerequisites. Its Bash fixture test never reads Apple account or
   Keychain data and never invokes a Network Extension, firewall, VPN, route,
   process, or privileged operation.
+- `tools/check-phase09-lab-readiness.sh` is a read-only operator preflight. It
+  validates only supplied labels, local interface availability, a capture-tool
+  binary, and the presence of the Phase 09 record. It does not prove isolation
+  or endpoint ownership, and never captures, resolves, transmits, starts a
+  container, or changes host networking.
 
 No third-party test framework is a runtime dependency. Pester and PSScriptAnalyzer may be used in a future Windows validation environment; Windows execution and validation remain outside the authorized scope and are not claimed here.
 

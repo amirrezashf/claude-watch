@@ -2,10 +2,6 @@
 
 Claude Watch is an interactive terminal monitor for macOS and Windows. Every two seconds it identifies only supported Claude Desktop processes, obtains heuristic VPN evidence, and applies the project's existing time-zone policy. When the monitor considers its conditions unsafe, it attempts to stop confirmed local targets.
 
-## Attribution
-
-Original project: [omidkorat/claude-watch](https://github.com/omidkorat/claude-watch).
-
 > This is **not** a network-level kill switch. It does not install firewall rules, bind network traffic to a VPN, prove that traffic uses a VPN, or prevent traffic during monitor gaps. See [SECURITY.md](SECURITY.md) before relying on it for privacy or security.
 
 ## Current behavior
@@ -25,7 +21,7 @@ Manual and policy-triggered stops share one bounded path. On macOS, each candida
 
 ## Network-state behavior
 
-Every platform now represents VPN, internet, DNS, routing, protection, and connection-quality observations with an explicit status, source, reason code, observation time, freshness window, and generation. Statuses distinguish `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, `NOT_IMPLEMENTED`, and `UNAVAILABLE`. Phase 04 implements VPN/routing observations; Phase 07 represents protection-adapter absence as `UNAVAILABLE`, never as protected; remaining deferred observations are never reported as healthy.
+Every platform now represents VPN, internet, DNS, routing, protection, and connection-quality observations with an explicit status, source, reason code, observation time, freshness window, and generation. Statuses distinguish `CANDIDATE`, `VERIFIED`, `ABSENT`, `ERROR`, `UNKNOWN`, `STALE`, `NOT_IMPLEMENTED`, `UNAVAILABLE`, and adapter-only `ENFORCED`. Phase 04 implements VPN/routing observations; Phase 07 represents protection-adapter absence as `UNAVAILABLE`, never as protected; remaining deferred observations are never reported as healthy.
 
 Phase 04 treats profiles and adapter/interface names only as `CANDIDATE` evidence. It emits `VERIFIED` only after a single selected tunnel has an operational assigned address and its stable interface identifier correlates with effective IPv4 and IPv6 default-route evidence. IPv4 accepts either `0.0.0.0/0` or OpenVPN-style `0.0.0.0/1` plus `128.0.0.0/1`; IPv6 requires `::/0` unless the user explicitly sets `CLAUDE_WATCH_IPV6_POLICY=disabled`. Ambiguous tunnels, a physical-route fallback, unavailable/malformed evidence, or incomplete IPv6 coverage do not authorize Claude. `CLAUDE_WATCH_VPN_INTERFACE` (macOS) and `CLAUDE_WATCH_VPN_INTERFACE_INDEX` (Windows) select one candidate explicitly when several are present.
 
@@ -56,13 +52,36 @@ Diagnostics report `INTERNET_UNAVAILABLE` only after at least two IP/TCP and two
 
 ### Public IP monitoring (Phase 08)
 
-Phase 08 adds separate in-memory IPv4/IPv6 observation state: current and previous successful address, monotonic success time, freshness, source, network generation, and `BASELINE`, `CURRENT`, `CHANGED`, `STALE`, `INCONSISTENT`, `ERROR`, `DISABLED`, or `UNAVAILABLE` status. The first value is not a change; conflicting endpoints are not reported as a change; cached data is labelled not-current. Public IP state never authorizes traffic, changes the process policy, proves VPN/application routing or a leak, or terminates a process.
+Phase 08 adds separate, in-memory IPv4/IPv6 observation contracts: the current and previous successful address, monotonic success time, freshness, endpoint source, network generation, and a status (`BASELINE`, `CURRENT`, `CHANGED`, `STALE`, `INCONSISTENT`, `ERROR`, `DISABLED`, or `UNAVAILABLE`). The first result is not a change; conflicting endpoint results are `INCONSISTENT`, and a transient failure retains the last-known address only as not-current/stale data. Public IP state never authorizes traffic, changes the process policy, proves VPN or application routing, proves a leak, or terminates a process.
 
-Active probing defaults to `CLAUDE_WATCH_PUBLIC_IP_MONITORING=disabled` and remains unavailable even when enabled, because this project has no validated native enforcement adapter. No DNS or HTTP probe is started. A future probe requires fresh verified VPN and routing observations plus a real `ENFORCED` adapter result; route inspection alone is insufficient. The configuration surface is `CLAUDE_WATCH_PUBLIC_IP_INTERVAL_MS` (minimum 30000; default 300000), `CLAUDE_WATCH_PUBLIC_IP_TIMEOUT_MS` (default 3000), `CLAUDE_WATCH_PUBLIC_IP_RETRY_LIMIT` (0–3; default 1), and one-to-three safe HTTPS URLs in each of `CLAUDE_WATCH_PUBLIC_IPV4_ENDPOINTS` and `CLAUDE_WATCH_PUBLIC_IPV6_ENDPOINTS`. Defaults are ipify text endpoints `https://api.ipify.org` and `https://api6.ipify.org`; no address is persisted or logged.
+Active probing is deliberately disabled by default (`CLAUDE_WATCH_PUBLIC_IP_MONITORING=disabled`) and remains unavailable even if set to `enabled`: this repository has no validated native enforcement adapter. It therefore starts no DNS or HTTP probe and cannot bypass a VPN or proxy policy. A future probe may dispatch only after fresh verified VPN and routing observations **and** a real `ENFORCED` adapter result; route inspection alone is insufficient. This is a Phase 08 **PARTIAL** implementation, not active public-IP monitoring.
+
+### DNS and application traffic verification (Phase 09)
+
+Phase 09 keeps four concepts separate: DNS configuration, DNS health from the
+Phase 05 diagnostic, DNS-flow leak evidence, and per-application traffic-path
+evidence. On macOS, the monitor reads `scutil --dns` and immediately reduces
+it to in-memory counters for resolvers, IPv4/IPv6 families, scoped resolvers,
+search domains, and local stubs. It does not display or persist resolver
+addresses or domain names. This configuration observation is not DNS traffic
+evidence: local stubs, split DNS, caches, delegated resolution, DoH, and DoT
+can make configuration differ from the traffic a resolver or application uses.
+
+There is no product-owned, validated DNS-flow or application-flow attribution
+adapter in this release. Both live verification capabilities therefore report
+`UNAVAILABLE`; they do not claim a clean DNS result or application traversal.
+The deterministic models can represent confirmed unauthorized DNS/application
+egress, an approved split-DNS exception, an observed selected-tunnel flow, and
+ambiguous/delegated observations, but the monitor never fabricates those
+results. No capture, TLS interception/decryption, active DNS name, remote
+request, proxy bypass, privileged component, firewall rule, or persistent flow
+log is introduced. See [Phase 09](docs/PHASE_09_DNS_AND_TRAFFIC_VERIFICATION.md).
+
+The validated, rate-bounded configuration surface is `CLAUDE_WATCH_PUBLIC_IP_INTERVAL_MS` (minimum 30000; default 300000), `CLAUDE_WATCH_PUBLIC_IP_TIMEOUT_MS` (default 3000), `CLAUDE_WATCH_PUBLIC_IP_RETRY_LIMIT` (0–3 on macOS, default 1), `CLAUDE_WATCH_PUBLIC_IPV4_ENDPOINTS`, and `CLAUDE_WATCH_PUBLIC_IPV6_ENDPOINTS` (one to three HTTPS host URLs each). Defaults are ipify's text endpoints `https://api.ipify.org` and `https://api6.ipify.org`; the latter fails when IPv6 is unavailable. Endpoints are configurable only as safe HTTPS host URLs; local hosts, unsafe schemes, credentials, and redirects are not accepted. No public address is persisted or logged by this phase. Any future active worker must keep certificate verification, disable redirects, respect HTTP 429/`Retry-After`, cap response size, and use explicit family selection.
 
 ## Requirements and support status
 
-Intended compatibility is macOS with the included Bash 3.2 and Windows 10/11 with Windows PowerShell 5.1. The monitor also needs the platform commands it invokes (`ps`, `scutil`, `netstat`, `systemsetup`, `codesign`, and `/usr/libexec/PlistBuddy` on macOS; supported networking cmdlets and CIM on Windows). Time-zone changes can request administrator credentials/UAC.
+Intended compatibility is macOS with the included Bash 3.2 and Windows 10/11 with Windows PowerShell 5.1. The monitor also needs the platform commands it invokes (`ps`, `scutil`, `netstat`, `systemsetup`, `codesign`, and `/usr/libexec/PlistBuddy` on macOS; supported networking cmdlets and CIM on Windows). Time-zone changes can request administrator credentials/UAC. Phase 08's deterministic IPv6 validation uses the system Perl `Socket` module already used by the macOS timing path; no dependency was added.
 
 The only host validated in Phase 01 was macOS 27.2.1 on Apple silicon (`arm64`) with `/bin/bash` 3.2.57. Windows execution, Intel macOS execution, and GitHub Actions execution are not established by local inspection; see [docs/TESTING.md](docs/TESTING.md).
 
