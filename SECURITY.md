@@ -95,3 +95,31 @@ Do not open a public issue for a suspected security vulnerability. Contact the r
 ## Safe testing
 
 Use only the fixture tests in `tests/` for process, VPN, and termination scenarios. Do not start the interactive monitor or launcher when validating this repository. See [docs/TESTING.md](docs/TESTING.md).
+
+---
+
+<div dir="rtl">
+
+## فارسی
+
+### مدل تهدید و محدودیت‌ها
+
+Claude Watch یک ابزار محلی و تعاملی است. mitigation فعلی آن توقف فرایند بر پایهٔ polling و مشاهده‌های heuristic از VPN/time zone است؛ در برابر host compromise، مهاجم privileged، DNS manipulation، spoofing فرایند، restart race، تغییر route میان pollها یا محتوای نامطمئن مخزن طراحی نشده است.
+
+- توقف فرایند firewall یا kill switch شبکه نیست؛ connection موجود می‌تواند پیش از یا بین pollها ترافیک بفرستد.
+- هویت macOS به bundle رسمی `/Applications/Claude.app`، executable دقیق، signature، start time و رابطهٔ parent محدود است. Claude Code/CLI، Node.js، shell و هویت مبهم هرگز target نیستند.
+- هویت Windows فقط `Claude.exe` در root دقیق AppX/MSIX ثبت‌شده است. mismatch پس از close request به force termination حدسی منجر نمی‌شود.
+- نام profile، adapter یا interface فقط `CANDIDATE` است. `VERIFIED` به address و route/interface correlation، policy مستقل IPv4/IPv6 و generation تازه نیاز دارد؛ اما network enforcement نیست.
+- route verification، transport VPN، internet reachability، DNS، public IP، application traffic، exceptionهای route یا leak را اثبات یا مسدود نمی‌کند.
+- public-IP در حافظه است و log/persist نمی‌شود. DNS configuration فقط به counter تقلیل می‌یابد. در نبود observer مجاز، DNS leak و application path صریحاً `UNAVAILABLE` هستند.
+- lifecycle event فقط hint ابطال شواهد است و quality نیز مجوز، VPN یا حفاظت را اثبات نمی‌کند. time zone سیگنال امنیتی نیست.
+
+### وضعیت enforcement و حریم خصوصی
+
+`protection = UNAVAILABLE` نبود قابلیت را صادقانه نشان می‌دهد، نه اینکه ترافیک مسدود شده باشد. این مخزن firewall rule، PF anchor، Network Extension، WFP provider، service، driver، privileged IPC یا network policy پایدار نصب نمی‌کند. adapter آینده فقط پس از نصب atomic، enumeration policyهای متعلق به خود و عبور از traffic matrix می‌تواند `ENFORCED` اعلام شود.
+
+endpointهای پیش‌فرض public-IP، در صورت فعال شدن worker آینده، ذاتاً source address اتصال را دریافت می‌کنند؛ credential، محتوای برنامه یا telemetry ارسال نمی‌شود. هر مشاهده‌گر DNS/flow آینده به privacy/security review، infrastructure مجاز، collection محدود و enforcement adapter معتبر نیاز دارد و نباید VPN را برای positive control دور بزند.
+
+برای گزارش آسیب‌پذیری issue عمومی نسازید. از طریق GitHub owner به‌صورت خصوصی revision/platform، مراحل بازتولید، impact و proof ایمن را ارسال کنید؛ credential، آدرس خصوصی یا payload اجرایی نفرستید. برای تست فقط fixtureهای `tests/` را اجرا کنید و monitor یا launcher تعاملی را شروع نکنید.
+
+</div>

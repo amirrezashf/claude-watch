@@ -23,3 +23,17 @@ The Windows source is maintained for Windows PowerShell 5.1, while CI runs only
 portable Bash regression checks on Linux. Linux CI is not macOS or Windows
 platform validation. See [Testing](TESTING.md) and the Phase 13 report for the
 full evidence boundary.
+
+---
+
+<div dir="rtl">
+
+## فارسی
+
+سازگاری بر پایهٔ شواهد ثبت می‌شود. `PASS` فقط scope ذکرشده را تأیید می‌کند و به‌معنای traffic protection، kill switch، leak resistance، distribution readiness یا پشتیبانی خارج از همان scope نیست.
+
+تنها پلتفرم دارای شاهد محلی، macOS 27.2.1 روی Apple silicon (`arm64`) با `/bin/bash` 3.2.57 است و فقط بررسی‌های deterministic امن فاز ۱۳ را گذرانده است. enforcement adapter، traffic lab، soak 24 ساعته، install/update/removal proof، performance baseline و artifact امضاشده/notarized ندارد. macOS Intel، Windows 10/11 با Windows PowerShell 5.1 و PowerShell 7 همگی `NOT RUN` هستند. برای OpenVPN، WireGuard، IKEv2، Tailscale، multi-tunnel، captive/proxy، IPv4-only، IPv6-only و dual-stack نیز ادعای حفاظت زنده وجود ندارد.
+
+route observer در macOS فقط یک tunnel انتخاب‌شده یا یکتای هم‌بسته با address/default route را می‌پذیرد؛ این یک compatibility claim برای provider VPN نیست. CI Linux صرفاً Bash regression است و اعتبارسنجی macOS یا Windows محسوب نمی‌شود.
+
+</div>

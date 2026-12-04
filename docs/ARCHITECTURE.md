@@ -166,3 +166,23 @@ documentation-backed candidate but is blocked from Phase 07 integration until
 an authorized Windows host validates layer conditions, IPv4/IPv6 TCP/UDP,
 existing flows, failure behavior, and recovery. No implementation in this
 repository changes the current process-stop policy.
+
+---
+
+<div dir="rtl">
+
+## فارسی
+
+### ساختار و جریان کنترل
+
+دو entry point پلتفرمی وجود دارد: `claude-watch.sh` در macOS و `claude-watch.ps1` در Windows. هر دو commandهای پلتفرم، terminal input، time-zone و termination را کنترل می‌کنند و دادهٔ raw را به قرارداد observation ساخت‌یافته تبدیل می‌کنند. منطق parsing/state/policy قابل‌آزمون Bash در `lib/claude-watch-core.sh` و همتای PowerShell در همان entry point نگه‌داری می‌شود.
+
+مسیر اصلی metadata فرایند را جمع می‌کند، فقط هویت دقیق را می‌پذیرد، observationهای VPN/route/time zone را بررسی می‌کند، در حالت ناامن مسیر termination محدود و بازاعتبارسنجی‌شده را اجرا می‌کند و سپس وضعیت را render می‌کند. lifecycle event فقط evidence قدیمی را invalidates می‌کند؛ firewall، telemetry، persistent state، background service یا traffic protection وجود ندارد.
+
+### قرارداد شبکه و مرزها
+
+هر observation شامل `kind`، `status`، `source`، `reason-code`، زمان monotonic، window اعتبار و generation است. statusهای `UNKNOWN`، `CANDIDATE`، `VERIFIED`، `ABSENT`، `ERROR`، `STALE`، `NOT_IMPLEMENTED`، `UNAVAILABLE` و برای adapter، `ENFORCED` هستند. فقط VPN تازهٔ `VERIFIED` اجازهٔ فرایند می‌دهد؛ سایر وضعیت‌ها fail-closed هستند. نام interface/profile به‌تنهایی `CANDIDATE` است و route evidence هرگز traffic enforcement نیست.
+
+public-IP، DNS configuration/flow، application traffic، quality و lifecycle هرکدام state مستقل دارند. worker فعال public-IP/quality تا وجود VPN/route تازه و adapter واقعی `ENFORCED` شروع نمی‌شود. وضعیت فعلی protection و flow visibility، `UNAVAILABLE` است. diagnostic macOS نیز bounded، route-gated و مستقل از process policy است. CI Linux فقط regression Bash است و evidence ترافیک، VPN زنده یا distribution نیست.
+
+</div>
