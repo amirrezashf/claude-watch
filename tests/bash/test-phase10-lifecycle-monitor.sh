@@ -47,6 +47,12 @@ monitor_event=$(claude_watch_poll_lifecycle_monitor)
     printf 'FAIL: normalized lifecycle event was not delivered (got %s)\n' "$monitor_event" >&2
     failures=$((failures + 1))
 }
+printf '%s\n' resume-event > "$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/events"
+monitor_event=$(claude_watch_poll_lifecycle_monitor)
+[[ "$monitor_event" == resume-detected ]] || {
+    printf 'FAIL: normalized resume event was not delivered (got %s)\n' "$monitor_event" >&2
+    failures=$((failures + 1))
+}
 claude_watch_cleanup_lifecycle_monitor
 if kill -0 "$monitor_pid" 2>/dev/null; then
     printf 'FAIL: native lifecycle monitor was not cleaned up\n' >&2

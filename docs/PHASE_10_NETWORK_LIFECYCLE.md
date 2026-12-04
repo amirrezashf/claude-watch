@@ -34,7 +34,7 @@ only the normalized latest reason and generation.
 
 | Platform | Event hint | Reconciliation and failure handling |
 | --- | --- | --- |
-| macOS / Bash 3.2 | A small unprivileged observer is compiled locally from `native/macos/claude-watch-lifecycle-monitor.c` with the system `clang` and the documented `SystemConfiguration` Dynamic Store callback/run-loop API. It watches global IPv4/IPv6/DNS state plus interface IPv4/IPv6/DNS patterns and emits only `network-event`. | The observer writes its fixed token to a private event file; the Bash monitor coalesces it and advances generation. If build, subscription, or worker health fails, it reports `monitor-subscription-failed` once and bounded reconciliation continues. The normal refresh recollects route/tunnel and count-only DNS configuration. Its configured maximum interval is `CLAUDE_WATCH_NETWORK_RECONCILIATION_MS` (default `5000`); terminal refresh must be equal or shorter. A wall-clock gap greater than three refresh periods produces `resume-detected`; a backwards wall-clock value produces `clock-change-detected`. |
+| macOS / Bash 3.2 | A small unprivileged observer is compiled locally from `native/macos/claude-watch-lifecycle-monitor.c` with the system `clang`. It uses `SystemConfiguration` Dynamic Store callbacks for global/interface IPv4/IPv6/DNS changes and the IOKit `IORegisterForSystemPower` callback for sleep/wake. It emits only `network-event` or `resume-event`. | The observer writes its fixed token to a private event file; the Bash monitor coalesces it and advances generation (`resume-event` becomes `resume-detected`). If build, subscription, or worker health fails, it reports `monitor-subscription-failed` once and bounded reconciliation continues. The normal refresh recollects route/tunnel and count-only DNS configuration. Its configured maximum interval is `CLAUDE_WATCH_NETWORK_RECONCILIATION_MS` (default `5000`); terminal refresh must be equal or shorter. A wall-clock gap greater than three refresh periods remains a fallback `resume-detected`; a backwards wall-clock value produces `clock-change-detected`. |
 | Windows PowerShell 5.1 | `NetworkChange.NetworkAddressChanged`, `NetworkAvailabilityChanged`, and `SystemEvents.PowerModeChanged` are registered into the current PowerShell event queue. `Resume` is normalized as `resume-detected`. | The same bounded refresh re-reads `Get-NetIPInterface`, `Get-NetIPAddress`, `Get-NetRoute`, and count-only DNS configuration. Registration failures are explicit and do not disable reconciliation. Subscribers are unregistered in `finally`. System event delivery can be unavailable in contexts without a usable message pump, so it is never a security control. |
 
 The snapshot/fingerprint includes only observation status/reason and DNS
@@ -59,16 +59,22 @@ adapter.
 | Check | macOS | Windows |
 | --- | --- | --- |
 | Pure lifecycle state, duplicate/out-of-order event, resume, generation and revalidation fixtures | PASS — `bash ./tests/bash/test-core.sh` | NOT RUN — Windows execution remains outside the authorized scope |
-| Native Dynamic Store observer build/start/normalized-token/cleanup | PASS — `bash ./tests/bash/test-phase10-lifecycle-monitor.sh`; no host network state was changed | N/A |
+| Native lifecycle observer build/start/normalized-token/cleanup | PASS — `bash ./tests/bash/test-phase10-lifecycle-monitor.sh`; no host network state was changed | N/A |
 | Bash syntax and entry-point self-test | PASS locally | N/A |
 | PowerShell parser, self-test, and fixture suite | N/A | NOT RUN — no Windows PowerShell 5.1 host is available in the authorized scope |
-| Real Wi-Fi/Ethernet/hotspot/VPN/DNS/route transition, sleep/wake, packet capture and enforcement coverage | NOT RUN — interactive monitoring may terminate Claude and no isolated authorized traffic lab was supplied | BLOCKED — no authorized Windows host, validated WFP adapter, or isolated traffic lab |
+| Real Wi-Fi transition | PASS — source-loaded observer received `network-event` for authorized `en0` off and on transitions; Wi-Fi and HTTPS connectivity recovered after the test | NOT RUN — no authorized Windows host |
+| Real sleep/wake transition | PASS — authorized `pmset sleepnow` produced `resume-detected` from the observer; `pmset -g log` recorded the subsequent wake. This is lifecycle invalidation evidence, not traffic proof. | NOT RUN — no authorized Windows host |
+| Real Ethernet/hotspot/VPN/DNS/route transition, packet capture and enforcement coverage | NOT RUN — no isolated authorized traffic lab was supplied | BLOCKED — no authorized Windows host, validated WFP adapter, or isolated traffic lab |
 
 The current macOS validation proves deterministic logic plus observer build,
-startup, normalized-token delivery, and cleanup. It does not validate a real
-Wi-Fi/Ethernet/hotspot/VPN/DNS/route event, sleep/wake behavior, coverage
-during a monitor gap, or traffic restriction. Windows event APIs and cleanup
-are implemented from documented interfaces but remain unexecuted.
+startup, normalized-token delivery, cleanup, one authorized Wi-Fi off/on
+cycle, and one authorized short sleep/wake cycle. It does not validate
+Ethernet/hotspot/VPN/DNS/route events, coverage during a monitor gap, or
+traffic restriction. Windows event APIs and cleanup are implemented from
+documented interfaces but remain unexecuted. Apple documents
+`IORegisterForSystemPower` as deprecated; it is retained here only as the
+available unprivileged callback path and does not provide shutdown/restart
+coverage.
 
 ## Rollback
 
@@ -82,6 +88,8 @@ remove.
 ## Official references
 
 - [Apple `scutil` manual](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man8/scutil.8.html)
+- [Apple `IORegisterForSystemPower` / power notifications](https://developer.apple.com/documentation/iokit/1557132-ioderegisterforsystempower)
+- [Apple `IOAllowPowerChange`](https://developer.apple.com/documentation/iokit/1557064-ioallowpowerchange)
 - [Microsoft `NetworkChange.NetworkAddressChanged`](https://learn.microsoft.com/en-us/dotnet/api/system.net.networkinformation.networkchange.networkaddresschanged?view=netframework-4.8.1)
 - [Microsoft `NetworkChange.NetworkAvailabilityChanged`](https://learn.microsoft.com/en-us/dotnet/api/system.net.networkinformation.networkchange.networkavailabilitychanged?view=netframework-4.8.1)
 - [Microsoft `SystemEvents.PowerModeChanged`](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.systemevents.powermodechanged?view=windowsdesktop-9.0)

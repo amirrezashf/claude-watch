@@ -136,7 +136,7 @@ claude_watch_start_lifecycle_monitor() {
     umask 077
     CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR=$(mktemp -d "${TMPDIR:-/tmp}/claude-watch-lifecycle.XXXXXX") || return 1
     monitor_binary="$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/monitor"
-    if ! clang -std=c11 -Wall -Wextra -Werror -framework SystemConfiguration -framework CoreFoundation \
+    if ! clang -std=c11 -Wall -Wextra -Werror -framework SystemConfiguration -framework CoreFoundation -framework IOKit \
         "$monitor_source" -o "$monitor_binary" >/dev/null 2>&1; then
         claude_watch_cleanup_lifecycle_monitor
         return 1
@@ -147,6 +147,7 @@ claude_watch_start_lifecycle_monitor() {
 }
 
 claude_watch_poll_lifecycle_monitor() {
+    local lifecycle_event
     [[ "$MACOS_EVENT_MONITOR" == auto ]] || return 0
     if [[ -z "${CLAUDE_WATCH_LIFECYCLE_MONITOR_PID:-}" ]]; then
         if [[ "${CLAUDE_WATCH_LIFECYCLE_MONITOR_START_FAILED:-false}" == true && "${CLAUDE_WATCH_LIFECYCLE_MONITOR_FAILURE_REPORTED:-false}" != true ]]; then
@@ -169,8 +170,13 @@ claude_watch_poll_lifecycle_monitor() {
         # The helper can write only the fixed token. Clearing a concurrent
         # second token can at worst defer its hint to reconciliation; it cannot
         # authorize traffic or preserve an obsolete observation.
+        if grep -F -x 'resume-event' "$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/events" >/dev/null 2>&1; then
+            lifecycle_event='resume-detected'
+        else
+            lifecycle_event='network-event'
+        fi
         : > "$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/events"
-        printf 'network-event'
+        printf '%s' "$lifecycle_event"
     fi
 }
 
