@@ -28,3 +28,4 @@ jobs:
           bash ./tests/bash/test-core.sh
           bash ./tests/bash/test-launcher.sh
           bash ./claude-watch.sh --self-test
+          bash ./tools/check-documentation.sh

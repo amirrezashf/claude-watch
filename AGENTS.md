@@ -9,3 +9,4 @@
 - Use least privilege, bounded execution, explicit error reporting, and minimal dependencies. Do not hide failures to make checks pass.
 - Keep documentation aligned with actual validation. Mark unavailable platform checks as NOT RUN or BLOCKED.
 - Do not commit, push, publish, merge upstream, or overwrite user changes without explicit authorization.
+- When user-visible behavior changes, update both README versions and the relevant document in `docs/`; see `docs/DEVELOPMENT.md`, `docs/TESTING.md`, and `SECURITY.md` for detailed rules.

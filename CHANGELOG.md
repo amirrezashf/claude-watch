@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — Phase 14 (documentation and synchronization)
+
+- Added synchronized English and Persian README documentation, engineering
+  guides for configuration, installation, compatibility, troubleshooting,
+  release preparation, and upstream synchronization, plus a contribution
+  workflow and concise repository-agent references.
+- Added a dependency-free documentation check to the Compatibility workflow
+  and a `.gitignore` for local credentials, network captures, logs, generated
+  files, and common editor artifacts.
+- Verified the configured fork/upstream relationship after fetch: the fork was
+  27 commits ahead and 0 behind `upstream/main`, so no upstream change was
+  imported, rejected, or deferred at this revision.
+- Kept `0.1.0-rc.1` proposal-only and stable release status blocked. No tag,
+  release, package, signing, notarization, or provenance claim was created.
+
 ## Unreleased — Phase 13 (partial, release blocked)
 
 - Independently reran the safe macOS Bash syntax, fixture, lifecycle-observer,
