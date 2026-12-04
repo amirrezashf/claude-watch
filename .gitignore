@@ -1,0 +1,23 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Diagnostics that can contain local network metadata
+*.log
+*.pcap
+*.pcapng
+captures/
+
+# Editor, operating-system, and generated files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.tmp
+tmp/
+coverage/
