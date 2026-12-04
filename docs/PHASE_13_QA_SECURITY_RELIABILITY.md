@@ -10,6 +10,12 @@ baseline. Windows execution and validation are outside the authorized project
 scope. Tests did not start the interactive monitor, terminate a real process,
 alter networking, invoke the Finder launcher, or contact an external endpoint.
 
+The final local validation exercised the staged implementation subsequently
+published as `5556f0d233b7b734ffebaa2d7773919f41341ab9`. Its Linux regression
+CI also passed in [Compatibility run 47319134074](https://github.com/amirrezashf/claude-watch/actions/runs/47319134074).
+That CI is supplementary; it does not replace the recorded macOS Bash 3.2
+evidence or any blocked platform/traffic requirement.
+
 **Overall Phase 13 status: PARTIAL.** **macOS: NOT READY. Windows: NOT READY.**
 The safe local test suite passes, but mandatory release evidence listed below
 is absent. Fixture, simulation, source review, and CI evidence do not establish

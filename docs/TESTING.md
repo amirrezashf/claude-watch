@@ -8,7 +8,7 @@ All tests must be deterministic and non-destructive. They must not start the int
 
 | Platform | Command | Scope | Recorded result |
 | --- | --- | --- | --- |
-| macOS arm64 | Phase 13 safe local validation (see [report](PHASE_13_QA_SECURITY_RELIABILITY.md)) | Syntax, deterministic fixtures, lifecycle observer, launcher contract, readiness preflights, and self-test at source revision `780262f1b14ef011fcb528ef9d7a9907e37e4370` | PASS on macOS 27.2.1/arm64 with Bash 3.2.57; this is not traffic, soak, installation, performance, Intel, or Windows evidence |
+| macOS arm64 | Phase 13 safe local validation (see [report](PHASE_13_QA_SECURITY_RELIABILITY.md)) | Syntax, deterministic fixtures, lifecycle observer, launcher contract, readiness preflights, and self-test; final validated contents published as `5556f0d233b7b734ffebaa2d7773919f41341ab9` | PASS on macOS 27.2.1/arm64 with Bash 3.2.57; [Compatibility run 47319134074](https://github.com/amirrezashf/claude-watch/actions/runs/47319134074) also passed; this is not traffic, soak, installation, performance, Intel, or Windows evidence |
 | macOS | `bash -n ./lib/claude-watch-core.sh` | Bash syntax | PASS locally |
 | macOS | `bash -n ./claude-watch.sh` | Bash entry-point syntax | PASS locally |
 | macOS | `bash -n ./lib/claude-watch-launcher.sh && bash ./tests/bash/test-launcher.sh` | Phase 12 launcher contract: canonical remote, `main`, tracked entry points, dirty-worktree preservation, detached-HEAD and unexpected-origin rejection, SHA format, symlink rejection, update lock, exact revision match, fast-forward, recovery ref, and lock cleanup | PASS locally (Phase 12); no launcher, network fetch, or monitor execution |
