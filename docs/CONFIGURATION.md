@@ -71,3 +71,25 @@ CLAUDE_WATCH_VPN_INTERFACE=utun4 ./claude-watch.sh --no-timezone
 
 This selection is route evidence only. It does not create a tunnel, change a
 route, or prove that Claude traffic uses that interface.
+
+---
+
+<div dir="rtl">
+
+## فارسی
+
+تنظیمات Claude Watch فقط هنگام startup از environment خوانده می‌شوند. مقدار نامعتبر باعث توقف با configuration error می‌شود؛ فایل پیکربندی یا state پایدار وجود ندارد. هیچ‌یک از این متغیرها network enforcement، DNS-leak proof، application-flow proof، public-IP probe یا quality probe را فعال نمی‌کند.
+
+### زمان‌بندی و مسیر
+
+`CLAUDE_WATCH_REFRESH_SECONDS=2`، `CLAUDE_WATCH_OBSERVATION_FRESH_MS=5000`، `CLAUDE_WATCH_NETWORK_RECONCILIATION_MS=5000` و `CLAUDE_WATCH_NETWORK_EVENT_DEBOUNCE_MS=250` مقادیر پیش‌فرض‌اند. reconciliation باید بین 1000 تا 300000 میلی‌ثانیه و حداقل یک refresh باشد؛ debounce نامنفی و حداکثر reconciliation است. macOS با `CLAUDE_WATCH_VPN_INTERFACE` و Windows با `CLAUDE_WATCH_VPN_INTERFACE_INDEX` فقط ابهام چند tunnel را رفع می‌کنند. `CLAUDE_WATCH_IPV6_POLICY=required` در macOS به شاهد IPv6 default route نیاز دارد و فقط `required` یا `disabled` معتبر است.
+
+### diagnostic، Public IP و quality
+
+diagnostic macOS فقط پس از route تازه و `VERIFIED` اجرا می‌شود و با interval پیش‌فرض 30000 و timeout پیش‌فرض 5000 میلی‌ثانیه محدود است؛ diagnostic موفق نه VPN است، نه traffic-path، نه DNS-leak و نه protection proof. فهرست probe پیش‌فرض شامل `clients3.google.com|/generate_204|204` و `www.cloudflare.com|/cdn-cgi/trace|200` است.
+
+`CLAUDE_WATCH_PUBLIC_IP_MONITORING` و `CLAUDE_WATCH_QUALITY_MONITORING` پیش‌فرض `disabled` دارند. مقدار `enabled` فقط syntax معتبر است؛ تا زمانی که route تازه و adapter واقعی `ENFORCED` وجود نداشته باشد، worker فعال شروع نمی‌شود. Public-IP interval حداقل 30000، retry بین 0 تا 3 و endpointها حداکثر سه HTTPS host امن هستند. quality interval حداقل 30000، sample count بین 3 تا 10 و minimum sample بین 3 تا sample count است. thresholdهای GOOD نباید از FAIR بزرگ‌تر باشند.
+
+نمونهٔ `CLAUDE_WATCH_VPN_INTERFACE=utun4 ./claude-watch.sh --no-timezone` فقط tunnel مستقلِ از پیش شناسایی‌شده را انتخاب می‌کند؛ tunnel نمی‌سازد، route را تغییر نمی‌دهد و ترافیک Claude را اثبات نمی‌کند.
+
+</div>

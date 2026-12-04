@@ -34,7 +34,7 @@ The Finder launcher is a macOS-only wrapper. Normal launch is offline and may
 only execute the canonical, user-owned checkout beside the launcher; it does not
 discover alternative directories or repair permissions. Its explicit update
 mode is intentionally excluded from tests because even a fast-forward mutates a
-real checkout. See the [installation guidance](../README.md#finder-launcher),
+real checkout. See the [installation guidance](../README.md#updates-rollback-and-uninstallation),
 [Phase 12 record](PHASE_12_INTEGRATION_AND_RELEASE.md), and
 [release-candidate record](RELEASE_CANDIDATE.md) before validating it in a
 disposable clone.
@@ -145,3 +145,21 @@ quality may not affect the process policy.
 - [GitHub Actions: automatic token authentication](https://docs.github.com/actions/security-for-github-actions/security-guides/automatic-token-authentication) — workflow permissions are explicitly limited to read-only contents.
 
 These references do not guarantee support for this program's particular VPN providers, macOS version, hardware, or runner image.
+
+---
+
+<div dir="rtl">
+
+## فارسی
+
+### قواعد مهندسی
+
+مسیر Bash باید با Bash 3.2 سازگار بماند و مسیر PowerShell به Windows PowerShell 5.1 وابسته باشد؛ ویژگی‌های جدیدتر مانند associative array، `mapfile`، `coproc` یا PowerShell 7 dependency اضافه نکنید. observation و policy را deterministic و side effectها را در wrapperهای کوچک و قابل mock نگه دارید. پیش از تغییر process، network، route، time zone یا lifecycle، fixture/mocks لازم را ایجاد کنید.
+
+### مرزهای ایمنی و validation
+
+تست‌ها نباید فرایند واقعی را terminate کنند، time zone/network را عوض کنند، launcher را اجرا کنند یا VPN زنده بخواهند. هویت، VPN/route و protection باید از evidence با status/freshness/generation معتبر ساخته شوند؛ command success، profile name یا route تنها نباید به `ENFORCED` یا claim حفاظت تبدیل شود. telemetry، service privileged، firewall/network rule، update خودکار و remote-code execution به approval و review جداگانه نیاز دارد.
+
+پیش از ارسال تغییر، دستورهای [Testing](TESTING.md)، `bash ./tools/check-documentation.sh`، `git diff --check` و بازبینی secret/unrelated artifact را انجام دهید. با هر رفتار کاربرمحور، هر دو بخش README و راهنمای فعال مرتبط را همگام کنید. Windows validation در scope فعلی اجرا نمی‌شود و CI Windows اضافه نمی‌گردد.
+
+</div>

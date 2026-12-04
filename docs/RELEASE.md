@@ -61,3 +61,23 @@ The Finder launcher's explicit update saves the prior revision in
 `refs/claude-watch/last-known-good`. Inspect it through a separate worktree as
 described in [Installation](INSTALLATION.md). Rolling an active branch backward
 is a destructive operator action, not an automatic recovery path.
+
+---
+
+<div dir="rtl">
+
+## فارسی
+
+### وضعیت فعلی
+
+نسخهٔ پیشنهادی `0.1.0-rc.1` فقط proposal است. tag، GitHub Release، package، distributable دارای checksum، signature، notarization یا provenance attestation ایجاد نشده است. وضعیت مخزن development/release-candidate preparation است، نه انتشار پایدار.
+
+انتشار پایدار تا زمان وجود adapter enforcement متعلق به محصول، traffic proof ایزوله و مجاز، soak بیست‌وچهارساعته روی پلتفرم اصلی، baseline عملکرد monitor، evidence نصب/update/recovery/removal، پوشش macOS Intel و Windows PowerShell 5.1/WFP مجاز مسدود است.
+
+### فرایند انتشار
+
+پیش از انتشار باید: نسخه و channel دقیق صریحاً تأیید شود؛ commit تمیز و reviewشده، changelog، هر دو بخش README و release notes همگام باشند؛ validation پلتفرم و security لازم اجرا شود؛ CI قابل‌اعمال روی commit نهایی موفق باشد؛ artifact، integrity، signing، notarization و attestation برای channel انتخاب‌شده بررسی شود. سپس و فقط با تأیید، tag و GitHub Release ایجاد کنید. force-push یا بازنویسی تاریخچه مجاز نیست.
+
+روش source-artifact بخش انگلیسی فقط rehearsal است و executable package authenticated نیست. commit، SHA-256 archive، نتایج commandها، OS، architecture و runtime را ثبت کنید. checksum تولیدشده در همان build environment به‌تنهایی authentication نیست. update launcher revision قبلی را در `refs/claude-watch/last-known-good` نگه می‌دارد؛ آن را در worktree جداگانه بررسی کنید و rollback را تصمیم تخریبی و مستقل اپراتور بدانید.
+
+</div>

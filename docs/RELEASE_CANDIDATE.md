@@ -84,5 +84,5 @@ There is no migration or production upgrade path. Existing users should retain
 their checkout; the new launcher refuses unsafe, detached, ambiguous, or
 non-canonical repositories rather than changing them. For a clean canonical
 checkout, the explicit `--update <full-sha>` path is the only supported update
-mechanism and never starts code after fetching it. See [README](../README.md#finder-launcher)
+mechanism and never starts code after fetching it. See [README](../README.md#updates-rollback-and-uninstallation)
 and [Phase 12](PHASE_12_INTEGRATION_AND_RELEASE.md).

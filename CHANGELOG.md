@@ -2,6 +2,10 @@
 
 ## Unreleased — Phase 14 (documentation and synchronization)
 
+- Consolidated the main README into one bilingual file and removed the
+  duplicate standalone Persian README. Active guidance now keeps paired English
+  and Persian sections in the same Markdown file; historical phase reports
+  remain preserved as evidence records.
 - Added synchronized English and Persian README documentation, engineering
   guides for configuration, installation, compatibility, troubleshooting,
   release preparation, and upstream synchronization, plus a contribution

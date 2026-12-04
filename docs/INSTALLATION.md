@@ -78,3 +78,31 @@ capture, persistent network policy, or telemetry. To remove the source
 checkout, first retain any local work you need, then delete that specific clone
 using your normal file-management workflow. Do not use a broad recursive
 deletion command based on an ambiguous path.
+
+---
+
+<div dir="rtl">
+
+## فارسی
+
+### clone و پیش‌نیازها
+
+Finder launcher فقط checkout غیر-symlink از fork canonical روی `main`، با origin یکتا، entry pointهای tracked، مالکیت کاربر و permission غیرگروهی/غیرعمومی را می‌پذیرد. ابتدا clone کنید:
+
+```bash
+git clone https://github.com/amirrezashf/claude-watch.git
+cd claude-watch
+chmod +x claude-watch.sh 'Claude Watch.command'
+```
+
+macOS به ابزارهای سیستمی `ps`، `scutil`، `netstat`، `codesign`، `systemsetup` و `/usr/libexec/PlistBuddy` نیاز دارد و observer اختیاری به `clang` نیاز دارد. Windows هدف Windows PowerShell 5.1 و cmdletهای AppX/network است. installer، package، app notarized یا artifact امضاشده موجود نیست.
+
+### اجرا، update و حذف
+
+اجرای `./claude-watch.sh` ممکن است Claude تأییدشده را متوقف کند و elevation time zone بخواهد. `./claude-watch.sh --no-timezone` فقط همان بخش را برای همان session غیرفعال می‌کند. در Windows از دستور PowerShell ثبت‌شده در بخش انگلیسی استفاده کنید؛ Windows در scope فعلی validate نشده است.
+
+اجرای عادی Finder offline است و clone/pull/remotes/permissions/files را تغییر نمی‌دهد. update فقط با checkout تمیز روی `main` و full SHA مستقلِ بررسی‌شده مجاز است: `./Claude\ Watch.command --update <trusted-full-40-character-commit-sha>`. فقط fast-forward دقیق `origin/main` پذیرفته می‌شود و revision قبلی در `refs/claude-watch/last-known-good` می‌ماند. SHA یا HTTPS authentication source نیست. برای بررسی revision ذخیره‌شده، worktree جداگانه بسازید؛ rollback active branch خودکار نیست.
+
+با `x`، `q` یا Ctrl-C خارج شوید. این نسخه daemon، launch agent، system extension، firewall rule، VPN profile، packet capture، persistent policy یا telemetry نصب نمی‌کند. برای حذف، پس از حفظ کارهای محلی فقط همان clone مشخص را حذف کنید.
+
+</div>

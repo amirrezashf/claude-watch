@@ -59,3 +59,17 @@ bash ./claude-watch.sh --self-test
 These checks do not establish live traffic behavior. For remaining known
 limitations and release gates, see [Release](RELEASE.md) and
 [Phase 13](PHASE_13_QA_SECURITY_RELIABILITY.md).
+
+---
+
+<div dir="rtl">
+
+## فارسی
+
+اگر monitor می‌گوید VPN routing تأیید نشده است، این fail-closed behavior است. tunnel مورد نظر، assigned address و default-route evidence را بررسی کنید. با چند candidate، `CLAUDE_WATCH_VPN_INTERFACE` در macOS یا `CLAUDE_WATCH_VPN_INTERFACE_INDEX` در Windows را فقط برای انتخاب صریح به‌کار ببرید. نام interface/profile، public IP یا وب‌درخواست موفق، ترافیک محافظت‌شدهٔ Claude را اثبات نمی‌کند.
+
+`NETWORK ENFORCEMENT: UNAVAILABLE` در نسخهٔ فعلی مورد انتظار است؛ adapter متعلق به محصول وجود ندارد. PF، firewall یا rule ابزار VPN دیگر را به‌عنوان workaround اضافه نکنید. اگر time zone prompt یا failure رخ داد، permission سیستم‌عامل را حل و سپس retry کنید؛ `--no-timezone` / `-NoTimeZone` فقط time-zone handling را غیرفعال می‌کند.
+
+launcher عمداً copied file، symlink، detached HEAD، worktree کثیف برای update، origin مبهم، ownership/permission ناامن یا entry point untracked را رد می‌کند. برای diagnostic از تست‌های deterministic بخش انگلیسی استفاده کنید، نه monitor تعاملی. تغییر environment نیازمند restart است؛ مقدار را با [Configuration](CONFIGURATION.md) تطبیق دهید.
+
+</div>

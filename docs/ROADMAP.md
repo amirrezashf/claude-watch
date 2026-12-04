@@ -33,3 +33,15 @@ Reviewed 2026-12-03: fork `70b75fce94bd1f3523403db020820510e54b597e`; upstream `
 | 14 | Documentation, repository synchronization, and release finalization | Complete for documentation and synchronization preparation: bilingual documentation, engineering guides, repository hygiene, documentation validation, and the upstream relationship record are present. The checked upstream revision was already the merge base; no upstream changes were available to import. Stable release remains blocked by the Phase 13 gates. See [Upstream synchronization](UPSTREAM_SYNC.md) and [Release](RELEASE.md). |
 
 The supplied plan also contains Phase 14 (documentation, safe repository synchronization, and release finalization). It remains a release gate after the core implementation phases.
+
+---
+
+<div dir="rtl">
+
+## فارسی
+
+این roadmap وضعیت واقعی هر فاز را از implementation تا validation ثبت می‌کند. فازهای ۰۱ تا ۰۴ پایهٔ تست، process identity، state structure و VPN/route observation را پیاده‌سازی کرده‌اند. فازهای ۰۵، ۰۸ تا ۱۱ قابلیت‌های diagnostic، public-IP، DNS/application evidence، lifecycle و quality را فقط با مرزهای محافظه‌کارانه و بدون ادعای protection زنده پیش برده‌اند. فاز ۰۶ یک تصمیم معماری و فاز ۰۷ تحویل native enforcement را در scope فعلی لغو کرده است.
+
+فاز ۱۲ launcher و release preparation را سخت‌سازی کرد؛ فاز ۱۳ validation مستقل را افزود، اما release readiness را به‌دلیل نبود enforcement، traffic proof، soak، baseline عملکرد، installation/recovery، macOS Intel و Windows مجاز مسدود نگه داشت. فاز ۱۴ مستندات، repository hygiene، validation مستندات و upstream synchronization preparation را تکمیل کرده است. هیچ‌یک از این موارد release gateهای باقی‌مانده را رفع نمی‌کند.
+
+</div>
