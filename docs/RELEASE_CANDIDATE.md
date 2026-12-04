@@ -3,8 +3,11 @@
 ## Current verdict
 
 Proposed version: `0.1.0-rc.1` (proposal only; this project has no prior SemVer
-release convention). No tag, commit, package, checksum, signature, notarization,
-attestation, installation, or publication has been created.
+release convention). The Phase 12 implementation commit
+`a1f74f920de3f0c1790075e74ba83d15ae54c391` is published on `main`, and its
+[Compatibility run 47314375398](https://github.com/amirrezashf/claude-watch/actions/runs/47314375398)
+passed. No tag, package, checksum, signature, notarization, attestation,
+installation, or publication has been created.
 
 | Platform | Verdict | Evidence and blocker |
 | --- | --- | --- |

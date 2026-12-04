@@ -62,10 +62,14 @@ authorized host is available. Intel macOS has not been tested.
 
 ## Release status and recovery
 
-`0.1.0-rc.1` is only a proposed first SemVer prerelease; no version, tag,
-commit, package, signature, notarization, attestation, or publication was
-created. See [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md) for the required
-evidence and reproducible source-artifact procedure.
+`0.1.0-rc.1` is only a proposed first SemVer prerelease; no version tag,
+package, signature, notarization, attestation, or publication was created. The
+Phase 12 implementation is committed and published as
+`a1f74f920de3f0c1790075e74ba83d15ae54c391`; its GitHub Actions Compatibility
+run [47314375398](https://github.com/amirrezashf/claude-watch/actions/runs/47314375398)
+completed successfully. That Linux CI evidence does not establish macOS
+distribution or traffic protection. See [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md)
+for the required evidence and reproducible source-artifact procedure.
 
 An explicit launcher update preserves the old revision at
 `refs/claude-watch/last-known-good`. To inspect it without changing the current
