@@ -9,6 +9,12 @@ release convention). The Phase 12 implementation commit
 passed. No tag, package, checksum, signature, notarization, attestation,
 installation, or publication has been created.
 
+Phase 13 reran the safe macOS checks on source revision
+`780262f1b14ef011fcb528ef9d7a9907e37e4370`, fixed a fail-closed policy gap,
+and added regression coverage. It did not produce traffic, soak, performance,
+installation, Intel macOS, or Windows evidence; see the
+[Phase 13 QA report](PHASE_13_QA_SECURITY_RELIABILITY.md).
+
 | Platform | Verdict | Evidence and blocker |
 | --- | --- | --- |
 | macOS arm64 | NOT READY | Deterministic Bash 3.2 and limited lifecycle evidence exist, but no product-owned enforced adapter, authorized traffic proof, signed/notarized distributable, release provenance, package test, or idle/active monitor performance baseline exists. |

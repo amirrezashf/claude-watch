@@ -45,6 +45,18 @@ assert_equals 'prompt' "$(claude_watch_timezone_action_for_authorization false)"
 assert_equals 'change' "$(claude_watch_timezone_action_for_authorization true)" 'authorized action'
 assert_fails 'unknown authorization state' claude_watch_timezone_action_for_authorization unknown
 
+# Process metadata remains literal when accumulated for later identity checks.
+# This is defense in depth: valid production callers use only these private
+# accumulator variables, and no record text is interpreted as shell syntax.
+CLAUDE_WATCH_UNKNOWN_PROCESSES=''
+phase13_append_marker=unchanged
+phase13_literal_record='unsafe"; phase13_append_marker=changed; #'
+claude_watch_append_record CLAUDE_WATCH_UNKNOWN_PROCESSES "$phase13_literal_record"
+assert_equals unchanged "$phase13_append_marker" 'process record text is never executed'
+assert_equals "$phase13_literal_record" "$CLAUDE_WATCH_UNKNOWN_PROCESSES" 'process record is retained literally'
+assert_fails 'process accumulator rejects an unexpected variable' \
+    claude_watch_append_record phase13_append_marker safe
+
 vpn_observation=$(claude_watch_network_observation_create vpn CANDIDATE fixture legacy-service-connected 100 50 7)
 assert_equals 'CANDIDATE' "$(claude_watch_network_effective_status "$vpn_observation" 150 7)" 'fresh candidate observation'
 assert_equals 'STALE' "$(claude_watch_network_effective_status "$vpn_observation" 151 7)" 'expired observation becomes stale'
@@ -55,6 +67,18 @@ vpn_verified_observation=$(claude_watch_network_observation_create vpn VERIFIED 
 assert_equals 'allow-process|verified-vpn' "$(claude_watch_network_policy_evaluate "$vpn_verified_observation" 120 7)" 'verified policy allows existing process behavior'
 vpn_error_observation=$(claude_watch_network_observation_create vpn ERROR fixture legacy-command-failed 100 50 7)
 assert_equals 'stop-process|legacy-vpn-error' "$(claude_watch_network_policy_evaluate "$vpn_error_observation" 120 7)" 'failed legacy collection is fail-closed'
+for phase13_vpn_status in UNKNOWN CANDIDATE VERIFIED ABSENT ERROR STALE NOT_IMPLEMENTED UNAVAILABLE ENFORCED; do
+    phase13_vpn_observation=$(claude_watch_network_observation_create vpn "$phase13_vpn_status" fixture phase13-invariant 100 50 7)
+    if [[ "$phase13_vpn_status" == VERIFIED ]]; then
+        assert_equals 'allow-process|verified-vpn' \
+            "$(claude_watch_network_policy_evaluate "$phase13_vpn_observation" 120 7)" \
+            "Phase 13 fail-closed VPN policy invariant: $phase13_vpn_status"
+    else
+        assert_equals stop-process \
+            "$(claude_watch_network_policy_evaluate "$phase13_vpn_observation" 120 7 | awk -F '|' '{ print $1 }')" \
+            "Phase 13 fail-closed VPN policy invariant: $phase13_vpn_status"
+    fi
+done
 assert_fails 'invalid network status rejected' claude_watch_network_observation_create vpn CONNECTED fixture invalid 0 1 1
 assert_fails 'malformed network observation rejected' claude_watch_network_observation_is_valid 'vpn|CANDIDATE|fixture'
 protection_observation=$(claude_watch_network_observation_create protection UNAVAILABLE phase-07 macos-network-extension-unavailable 100 50 7)

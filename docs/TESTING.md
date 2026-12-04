@@ -8,6 +8,7 @@ All tests must be deterministic and non-destructive. They must not start the int
 
 | Platform | Command | Scope | Recorded result |
 | --- | --- | --- | --- |
+| macOS arm64 | Phase 13 safe local validation (see [report](PHASE_13_QA_SECURITY_RELIABILITY.md)) | Syntax, deterministic fixtures, lifecycle observer, launcher contract, readiness preflights, and self-test at source revision `780262f1b14ef011fcb528ef9d7a9907e37e4370` | PASS on macOS 27.2.1/arm64 with Bash 3.2.57; this is not traffic, soak, installation, performance, Intel, or Windows evidence |
 | macOS | `bash -n ./lib/claude-watch-core.sh` | Bash syntax | PASS locally |
 | macOS | `bash -n ./claude-watch.sh` | Bash entry-point syntax | PASS locally |
 | macOS | `bash -n ./lib/claude-watch-launcher.sh && bash ./tests/bash/test-launcher.sh` | Phase 12 launcher contract: canonical remote, `main`, tracked entry points, dirty-worktree preservation, detached-HEAD and unexpected-origin rejection, SHA format, symlink rejection, update lock, exact revision match, fast-forward, recovery ref, and lock cleanup | PASS locally (Phase 12); no launcher, network fetch, or monitor execution |
@@ -29,6 +30,7 @@ The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evide
 
 - `tests/fixtures/macos/` contains captured-format service, interface, and route text. The Bash suite supplies explicit process-metadata fixtures in memory so it never enumerates or targets a real user process.
 - `tests/bash/test-core.sh` sources the monitor in library mode, replaces enumeration, bundle verification, process existence, `kill`, and retry sleeps, and verifies only recorded signals. It covers trusted desktop/helper selection, command-line/interpreter rejection, ambiguous paths, orphan helpers, successful TERM/KILL, PID reuse, access denied, respawn after a force request, partial failure, and enumeration failure.
+- Phase 13 adds a literal process-record accumulator regression and an exhaustive deterministic policy invariant: among every accepted VPN observation status, only a fresh `VERIFIED` record can return `allow-process`. These are unit-level checks and do not prove traffic enforcement or live process behavior.
 - `tests/fixtures/windows/fixtures.psd1` supplies AppX package, process, VPN, and adapter data.
 - `tests/windows/ClaudeWatch.Tests.ps1` injects package/process providers that return fixtures or throw controlled errors; graceful termination, forced termination, and sleep use in-memory mocks.
 - Phase 04 fixture tests use injected numeric times and local command/provider mocks. They cover candidate versus verified semantics, IPv4 default and OpenVPN split-default handling, required IPv6 coverage, physical fallback, multiple-tunnel ambiguity, explicit selection, stale/generation behavior, malformed/provider failure behavior, timeout, cancellation, and duplicate diagnostic scheduling. No test starts a worker, changes a network setting, or performs an internet/DNS/public-IP probe.

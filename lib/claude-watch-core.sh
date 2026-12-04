@@ -835,7 +835,7 @@ claude_watch_network_policy_evaluate() {
         ABSENT) printf 'stop-process|legacy-vpn-absent' ;;
         ERROR) printf 'stop-process|legacy-vpn-error' ;;
         STALE) printf 'stop-process|legacy-vpn-stale' ;;
-        UNKNOWN|NOT_IMPLEMENTED) printf 'stop-process|legacy-vpn-unknown' ;;
+        UNKNOWN|NOT_IMPLEMENTED|UNAVAILABLE|ENFORCED) printf 'stop-process|legacy-vpn-unknown' ;;
         *) return 1 ;;
     esac
 }

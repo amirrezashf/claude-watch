@@ -295,12 +295,21 @@ claude_watch_append_record() {
     local record="$2"
     local current_value
 
-    eval "current_value=\${$variable_name}"
+    # Every call site uses one of these private accumulator variables. Keep
+    # that contract explicit and avoid eval so record metadata is never
+    # interpreted as shell syntax.
+    case "$variable_name" in
+        CLAUDE_WATCH_UNKNOWN_PROCESSES|CLAUDE_WATCH_CONFIRMED_PROCESSES|\
+        desktop_records|helper_candidates|requested_records|force_records)
+            ;;
+        *) return 1 ;;
+    esac
+
+    current_value="${!variable_name}"
     if [[ -n "$current_value" ]]; then
-        eval "$variable_name=\"\${$variable_name}
-\$record\""
+        printf -v "$variable_name" '%s\n%s' "$current_value" "$record"
     else
-        eval "$variable_name=\"\$record\""
+        printf -v "$variable_name" '%s' "$record"
     fi
 }
 

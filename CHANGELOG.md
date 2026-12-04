@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — Phase 13 (partial, release blocked)
+
+- Independently reran the safe macOS Bash syntax, fixture, lifecycle-observer,
+  enforcement-readiness, Phase 09 lab-readiness, launcher-contract, and
+  self-test checks on macOS 27.2.1/arm64 with Bash 3.2.57.
+- Replaced an unnecessary `eval` used solely to append private process-record
+  accumulators with Bash 3.2-compatible indirect expansion and `printf -v`.
+  Added literal-metadata and accumulator-name regression coverage, plus an
+  exhaustive fail-closed VPN-policy invariant over every accepted observation
+  status.
+- Fixed a confirmed fail-closed policy gap: valid `UNAVAILABLE` and `ENFORCED`
+  statuses in a VPN observation now explicitly return a stop decision instead
+  of producing no policy result. The new invariant test reproduces both cases.
+- Added the evidence-based Phase 13 QA report. The overall result remains
+  partial and every platform remains NOT READY: no product-owned enforcement
+  adapter, authorized traffic lab, required 24-hour soak, installation/update
+  recovery run, monitor performance baseline, Intel macOS run, or authorized
+  Windows validation exists.
+
 ## Unreleased — Phase 12 (partial, release blocked)
 
 - Removed Finder-launcher automatic cloning, pulling, `rm -rf`, permission
