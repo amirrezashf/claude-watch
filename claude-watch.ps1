@@ -56,12 +56,31 @@ $PublicIpRetryLimit = Get-ClaudeWatchNonNegativeIntegerSetting -Name 'CLAUDE_WAT
 $PublicIpMonitoring = [Environment]::GetEnvironmentVariable('CLAUDE_WATCH_PUBLIC_IP_MONITORING')
 $PublicIpv4Endpoints = [Environment]::GetEnvironmentVariable('CLAUDE_WATCH_PUBLIC_IPV4_ENDPOINTS')
 $PublicIpv6Endpoints = [Environment]::GetEnvironmentVariable('CLAUDE_WATCH_PUBLIC_IPV6_ENDPOINTS')
+$QualityMonitoring = [Environment]::GetEnvironmentVariable('CLAUDE_WATCH_QUALITY_MONITORING')
+$QualityIpv4Destination = [Environment]::GetEnvironmentVariable('CLAUDE_WATCH_QUALITY_IPV4_DESTINATION')
+$QualityIpv6Destination = [Environment]::GetEnvironmentVariable('CLAUDE_WATCH_QUALITY_IPV6_DESTINATION')
+$QualityIntervalMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_INTERVAL_MS' -DefaultValue 30000
+$QualityTimeoutMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_TIMEOUT_MS' -DefaultValue 5000
+$QualityProbeTimeoutMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_PROBE_TIMEOUT_MS' -DefaultValue 1000
+$QualitySampleCount = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_SAMPLE_COUNT' -DefaultValue 4
+$QualityMinimumSamples = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_MINIMUM_SAMPLES' -DefaultValue 3
+$QualityGoodRttMilliseconds = Get-ClaudeWatchNonNegativeIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_GOOD_RTT_MS' -DefaultValue 100
+$QualityGoodJitterMilliseconds = Get-ClaudeWatchNonNegativeIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_GOOD_JITTER_MS' -DefaultValue 40
+$QualityGoodLossPercent = Get-ClaudeWatchNonNegativeIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_GOOD_LOSS_PERCENT' -DefaultValue 5
+$QualityFairRttMilliseconds = Get-ClaudeWatchNonNegativeIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_FAIR_RTT_MS' -DefaultValue 200
+$QualityFairJitterMilliseconds = Get-ClaudeWatchNonNegativeIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_FAIR_JITTER_MS' -DefaultValue 80
+$QualityFairLossPercent = Get-ClaudeWatchNonNegativeIntegerSetting -Name 'CLAUDE_WATCH_QUALITY_FAIR_LOSS_PERCENT' -DefaultValue 20
 if ([string]::IsNullOrWhiteSpace($PublicIpMonitoring)) { $PublicIpMonitoring = 'disabled' }
 if ([string]::IsNullOrWhiteSpace($PublicIpv4Endpoints)) { $PublicIpv4Endpoints = 'https://api.ipify.org' }
 if ([string]::IsNullOrWhiteSpace($PublicIpv6Endpoints)) { $PublicIpv6Endpoints = 'https://api6.ipify.org' }
+if ([string]::IsNullOrWhiteSpace($QualityMonitoring)) { $QualityMonitoring = 'disabled' }
+if ([string]::IsNullOrWhiteSpace($QualityIpv4Destination)) { $QualityIpv4Destination = '1.1.1.1' }
+if ([string]::IsNullOrWhiteSpace($QualityIpv6Destination)) { $QualityIpv6Destination = '2606:4700:4700::1111' }
 if ($PublicIpMonitoring -notin @('disabled', 'enabled')) { throw 'CLAUDE_WATCH_PUBLIC_IP_MONITORING must be disabled or enabled.' }
 if ($PublicIpIntervalMilliseconds -lt 30000 -or $PublicIpTimeoutMilliseconds -gt $PublicIpIntervalMilliseconds -or $PublicIpRetryLimit -gt 3) { throw 'Public IP timing configuration is out of bounds.' }
 if (-not (Test-PublicIpEndpointList $PublicIpv4Endpoints) -or -not (Test-PublicIpEndpointList $PublicIpv6Endpoints)) { throw 'Public IP endpoints must be up to three safe HTTPS host URLs.' }
+if ($QualityMonitoring -notin @('disabled', 'enabled')) { throw 'CLAUDE_WATCH_QUALITY_MONITORING must be disabled or enabled.' }
+if ($QualityIntervalMilliseconds -lt 30000 -or $QualityTimeoutMilliseconds -gt $QualityIntervalMilliseconds -or $QualityProbeTimeoutMilliseconds -gt $QualityTimeoutMilliseconds -or $QualitySampleCount -lt 3 -or $QualitySampleCount -gt 10 -or $QualityMinimumSamples -lt 3 -or $QualityMinimumSamples -gt $QualitySampleCount -or $QualityGoodRttMilliseconds -gt $QualityFairRttMilliseconds -or $QualityGoodJitterMilliseconds -gt $QualityFairJitterMilliseconds -or $QualityGoodLossPercent -gt $QualityFairLossPercent) { throw 'Connection quality timing, sample, or threshold configuration is out of bounds.' }
 $RequiredTimeZone = 'Eastern Standard Time'
 $HomeTimeZone = 'Iran Standard Time'
 $VpnAdapterPattern = '(?i)(vpn|wireguard|wintun|openvpn|tailscale|nordlynx|proton|mullvad|anyconnect|globalprotect|fortinet|tap[-_ ]|tun[-_ ])'
@@ -464,6 +483,86 @@ function Test-PublicIpProbeAllowed {
     param($VpnObservation, $RoutingObservation, $ProtectionObservation, [int64]$Now, [int64]$Generation)
     return ((Get-NetworkObservationStatus $VpnObservation $Now $Generation) -eq 'VERIFIED' -and (Get-NetworkObservationStatus $RoutingObservation $Now $Generation) -eq 'VERIFIED' -and (Get-NetworkObservationStatus $ProtectionObservation $Now $Generation) -eq 'ENFORCED')
 }
+
+# Phase 11 quality records remain independent from VPN/process policy.  They
+# are retained in memory only and each record scopes one numeric destination,
+# address family, method, and network generation.
+function Test-QualityDestination {
+    param([ValidateSet('ipv4', 'ipv6')][string]$Family, [string]$Destination)
+    return (Test-PublicIpAddress -Family $Family -Address $Destination)
+}
+
+function Get-QualitySampleMetrics {
+    param([string]$Samples)
+    if ([string]::IsNullOrWhiteSpace($Samples)) { throw 'Quality samples are required.' }
+    $sent = 0; $replies = @(); $timeouts = 0; $errors = 0; $cancelled = 0; $previous = $null; $deltas = @()
+    foreach ($sample in $Samples -split ',') {
+        if ($sample -match '^reply:([0-9]+(?:\.[0-9]{1,3})?)$') {
+            $rtt = [double]$Matches[1]; if ($rtt -le 0 -or $rtt -gt 600000) { throw 'Quality RTT is out of range.' }
+            $sent++; $replies += $rtt
+            if ($null -ne $previous) { $deltas += [Math]::Abs($rtt - $previous) }
+            $previous = $rtt
+        } elseif ($sample -eq 'timeout') { $sent++; $timeouts++; $previous = $null
+        } elseif ($sample -eq 'error') { $errors++; $previous = $null
+        } elseif ($sample -eq 'cancelled') { $cancelled++; $previous = $null
+        } else { throw 'Quality sample is malformed.' }
+    }
+    $median = $null
+    if ($replies.Count -gt 0) { $ordered = @($replies | Sort-Object); $middle = [int]($ordered.Count / 2); $median = if (($ordered.Count % 2) -eq 1) { [double]$ordered[$middle] } else { ([double]$ordered[$middle - 1] + [double]$ordered[$middle]) / 2 } }
+    $jitter = if ($deltas.Count -gt 0) { [double](($deltas | Measure-Object -Average).Average) } else { $null }
+    $loss = if ($sent -gt 0) { 100.0 * $timeouts / $sent } else { $null }
+    return [pscustomobject]@{ Sent = $sent; Replies = $replies.Count; Timeouts = $timeouts; Errors = $errors; Cancelled = $cancelled; MedianRttMilliseconds = $median; JitterMilliseconds = $jitter; LossPercent = $loss }
+}
+
+function Get-QualityClassification {
+    param($Metrics, [int]$MinimumSamples, [int]$GoodRttMilliseconds = $QualityGoodRttMilliseconds, [int]$GoodJitterMilliseconds = $QualityGoodJitterMilliseconds, [int]$GoodLossPercent = $QualityGoodLossPercent, [int]$FairRttMilliseconds = $QualityFairRttMilliseconds, [int]$FairJitterMilliseconds = $QualityFairJitterMilliseconds, [int]$FairLossPercent = $QualityFairLossPercent)
+    if ($null -eq $Metrics -or $Metrics.Sent -lt $MinimumSamples -or $Metrics.Replies -lt 2 -or $null -eq $Metrics.MedianRttMilliseconds -or $null -eq $Metrics.JitterMilliseconds -or $null -eq $Metrics.LossPercent) { return 'UNKNOWN' }
+    if ($Metrics.MedianRttMilliseconds -le $GoodRttMilliseconds -and $Metrics.JitterMilliseconds -le $GoodJitterMilliseconds -and $Metrics.LossPercent -le $GoodLossPercent) { return 'GOOD' }
+    if ($Metrics.MedianRttMilliseconds -le $FairRttMilliseconds -and $Metrics.JitterMilliseconds -le $FairJitterMilliseconds -and $Metrics.LossPercent -le $FairLossPercent) { return 'FAIR' }
+    return 'POOR'
+}
+
+function Get-QualityStability {
+    param([ValidateSet('GOOD', 'FAIR', 'POOR', 'UNKNOWN')][string]$Classification, $Metrics)
+    if ($Classification -eq 'UNKNOWN' -or $null -eq $Metrics -or $Metrics.Sent -eq 0) { return 'UNKNOWN' }
+    if ($Classification -eq 'GOOD' -and $Metrics.Replies -eq $Metrics.Sent) { return 'STABLE' }
+    if ($Classification -eq 'POOR') { return 'UNSTABLE' }
+    return 'VARIABLE'
+}
+
+function Get-QualityHysteresisNext {
+    param([ValidateSet('GOOD', 'FAIR', 'POOR', 'UNKNOWN')][string]$Displayed, [ValidateSet('GOOD', 'FAIR', 'POOR', 'UNKNOWN')][string]$Pending, [int]$Count, [ValidateSet('GOOD', 'FAIR', 'POOR', 'UNKNOWN')][string]$Candidate)
+    if ($Candidate -eq 'UNKNOWN') { return [pscustomobject]@{ Displayed = 'UNKNOWN'; Pending = 'UNKNOWN'; Count = 0 } }
+    if ($Displayed -eq 'UNKNOWN' -or $Displayed -eq $Candidate) { return [pscustomobject]@{ Displayed = $Candidate; Pending = $Candidate; Count = 0 } }
+    if ($Pending -eq $Candidate -and $Count -ge 1) { return [pscustomobject]@{ Displayed = $Candidate; Pending = $Candidate; Count = 0 } }
+    return [pscustomobject]@{ Displayed = $Displayed; Pending = $Candidate; Count = 1 }
+}
+
+function New-QualityObservation {
+    param([ValidateSet('ipv4', 'ipv6')][string]$Family, [string]$Destination, [ValidateSet('DISABLED', 'UNAVAILABLE', 'UNKNOWN', 'CURRENT')][string]$Status, [ValidateSet('GOOD', 'FAIR', 'POOR', 'UNKNOWN')][string]$Classification, [ValidateSet('STABLE', 'VARIABLE', 'UNSTABLE', 'UNKNOWN')][string]$Stability, [int]$Sent, [int]$Replies, [int]$Timeouts, [int]$Errors, [int]$Cancelled, $MedianRttMilliseconds, $JitterMilliseconds, $LossPercent, [int64]$LastSuccessAt, [int64]$ObservedAt, [int64]$ValidFor, [int64]$Generation, [ValidatePattern('^[A-Za-z0-9_.:-]+$')][string]$ReasonCode)
+    if (-not (Test-QualityDestination $Family $Destination) -or $Sent -lt 0 -or $Replies -lt 0 -or $Timeouts -lt 0 -or $Errors -lt 0 -or $Cancelled -lt 0 -or $Replies + $Timeouts -ne $Sent -or $ObservedAt -lt 0 -or $ValidFor -lt 0 -or $Generation -lt 0) { throw 'Quality observation is invalid.' }
+    return [pscustomobject]@{ Family = $Family; Destination = $Destination; Method = 'icmp-echo'; Status = $Status; Classification = $Classification; Stability = $Stability; Sent = $Sent; Replies = $Replies; Timeouts = $Timeouts; Errors = $Errors; Cancelled = $Cancelled; MedianRttMilliseconds = $MedianRttMilliseconds; JitterMilliseconds = $JitterMilliseconds; LossPercent = $LossPercent; LastSuccessAt = $LastSuccessAt; ObservedAt = $ObservedAt; ValidFor = $ValidFor; Generation = $Generation; ReasonCode = $ReasonCode }
+}
+
+function Set-QualityUnavailable {
+    param($Observation, [ValidateSet('DISABLED', 'UNAVAILABLE', 'UNKNOWN')][string]$Status, [string]$ReasonCode, [int64]$Now, [int64]$Generation)
+    return New-QualityObservation -Family $Observation.Family -Destination $Observation.Destination -Status $Status -Classification UNKNOWN -Stability UNKNOWN -Sent 0 -Replies 0 -Timeouts 0 -Errors 0 -Cancelled 0 -MedianRttMilliseconds $null -JitterMilliseconds $null -LossPercent $null -LastSuccessAt 0 -ObservedAt $Now -ValidFor $NetworkObservationFreshMilliseconds -Generation $Generation -ReasonCode $ReasonCode
+}
+
+function Get-QualityObservationStatus {
+    param($Observation, [int64]$Now, [int64]$Generation)
+    if ($null -eq $Observation -or $Now -lt $Observation.ObservedAt -or $Generation -ne $Observation.Generation -or ($Now - $Observation.ObservedAt) -gt $Observation.ValidFor) { return 'STALE' }
+    return [string]$Observation.Status
+}
+
+function Format-QualityObservation {
+    param($Observation, [int64]$Now, [int64]$Generation)
+    $status = Get-QualityObservationStatus $Observation $Now $Generation
+    if ($status -eq 'CURRENT') { return ('{0}/{1}: {2} {3} (rtt={4}ms; jitter={5}ms; loss={6}%; samples={7}/{8}; last={9}ms)' -f $Observation.Family, $Observation.Destination, $Observation.Classification, $Observation.Stability, $Observation.MedianRttMilliseconds, $Observation.JitterMilliseconds, $Observation.LossPercent, $Observation.Replies, $Observation.Sent, $Observation.ObservedAt) }
+    return ('{0}/{1}: {2} ({3})' -f $Observation.Family, $Observation.Destination, $status, $Observation.ReasonCode)
+}
+
+if (-not (Test-QualityDestination ipv4 $QualityIpv4Destination) -or -not (Test-QualityDestination ipv6 $QualityIpv6Destination)) { throw 'Connection quality destinations must be global numeric IP addresses.' }
 
 function Get-NetworkPolicyDecision {
     param(
@@ -1155,6 +1254,8 @@ function Show-Status {
         [Parameter(Mandatory = $true)]$TrafficObservation,
         [Parameter(Mandatory = $true)]$PublicIpv4Observation,
         [Parameter(Mandatory = $true)]$PublicIpv6Observation,
+        [Parameter(Mandatory = $true)]$QualityIpv4Observation,
+        [Parameter(Mandatory = $true)]$QualityIpv6Observation,
         [Parameter(Mandatory = $true)][int64]$NetworkNow,
         [Parameter(Mandatory = $true)][int64]$NetworkGeneration,
         [Parameter(Mandatory = $true)]$NetworkLifecycle,
@@ -1218,6 +1319,7 @@ function Show-Status {
     Write-StatusLine ('DNS LEAK VERIFICATION: {0} ({1}); no absence-of-leak claim without authorized flow evidence.' -f $dnsLeakStatus, $DnsLeakObservation.ReasonCode) Yellow
     Write-StatusLine ('APPLICATION TRAFFIC PATH: {0} ({1}); route and public-IP evidence do not prove per-application traversal.' -f $trafficStatus, $TrafficObservation.ReasonCode) Yellow
     Write-StatusLine ('PUBLIC IP MONITORING: {0}; {1}; {2}. Public IP never authorizes traffic or proves routing.' -f $PublicIpMonitoring, (Format-PublicIpObservation $PublicIpv4Observation $NetworkNow $NetworkGeneration), (Format-PublicIpObservation $PublicIpv6Observation $NetworkNow $NetworkGeneration)) Yellow
+    Write-StatusLine ('CONNECTION QUALITY: {0}; {1}; {2}. ICMP quality is independent of VPN verification, diagnostics, and process policy.' -f $QualityMonitoring, (Format-QualityObservation $QualityIpv4Observation $NetworkNow $NetworkGeneration), (Format-QualityObservation $QualityIpv6Observation $NetworkNow $NetworkGeneration)) Yellow
     Write-StatusLine ('NETWORK LIFECYCLE: generation={0}; last-change={1}; reconciliation<={2}ms. Event hints never prove protection.' -f $NetworkLifecycle.Generation, $NetworkLifecycle.LastReason, $NetworkReconciliationMilliseconds) Yellow
 
     Write-StatusLine ''
@@ -1367,6 +1469,8 @@ $lifecycleSubscriptions = @(Register-ClaudeWatchLifecycleSubscriptions)
 $lifecycleSubscriptionFailureReported = $false
 $publicIpv4Observation = New-PublicIpObservation -Family ipv4 -Status DISABLED -Current '' -Previous '' -ObservedAt 0 -ValidFor 0 -Source phase-08 -Generation 0 -ReasonCode monitoring-disabled
 $publicIpv6Observation = New-PublicIpObservation -Family ipv6 -Status DISABLED -Current '' -Previous '' -ObservedAt 0 -ValidFor 0 -Source phase-08 -Generation 0 -ReasonCode monitoring-disabled
+$qualityIpv4Observation = New-QualityObservation -Family ipv4 -Destination $QualityIpv4Destination -Status DISABLED -Classification UNKNOWN -Stability UNKNOWN -Sent 0 -Replies 0 -Timeouts 0 -Errors 0 -Cancelled 0 -MedianRttMilliseconds $null -JitterMilliseconds $null -LossPercent $null -LastSuccessAt 0 -ObservedAt 0 -ValidFor 0 -Generation 0 -ReasonCode monitoring-disabled
+$qualityIpv6Observation = New-QualityObservation -Family ipv6 -Destination $QualityIpv6Destination -Status DISABLED -Classification UNKNOWN -Stability UNKNOWN -Sent 0 -Replies 0 -Timeouts 0 -Errors 0 -Cancelled 0 -MedianRttMilliseconds $null -JitterMilliseconds $null -LossPercent $null -LastSuccessAt 0 -ObservedAt 0 -ValidFor 0 -Generation 0 -ReasonCode monitoring-disabled
 
 try {
     [Console]::Clear()
@@ -1408,6 +1512,20 @@ try {
         else {
             $publicIpv4Observation = Set-PublicIpObservationUnavailable $publicIpv4Observation UNAVAILABLE enforcement-or-route-unverified $networkNow $NetworkObservationFreshMilliseconds $networkGeneration
             $publicIpv6Observation = Set-PublicIpObservationUnavailable $publicIpv6Observation UNAVAILABLE enforcement-or-route-unverified $networkNow $NetworkObservationFreshMilliseconds $networkGeneration
+        }
+        if ($QualityMonitoring -eq 'disabled') {
+            $qualityIpv4Observation = Set-QualityUnavailable $qualityIpv4Observation DISABLED monitoring-disabled $networkNow $networkGeneration
+            $qualityIpv6Observation = Set-QualityUnavailable $qualityIpv6Observation DISABLED monitoring-disabled $networkNow $networkGeneration
+        }
+        elseif (Test-PublicIpProbeAllowed $networkState.Vpn $networkState.Routing $networkState.Protection $networkNow $networkGeneration) {
+            # No validated WFP adapter exists in this scope.  Do not add a
+            # route-only Test-Connection path merely because this is enabled.
+            $qualityIpv4Observation = Set-QualityUnavailable $qualityIpv4Observation UNAVAILABLE quality-worker-unavailable $networkNow $networkGeneration
+            $qualityIpv6Observation = Set-QualityUnavailable $qualityIpv6Observation UNAVAILABLE quality-worker-unavailable $networkNow $networkGeneration
+        }
+        else {
+            $qualityIpv4Observation = Set-QualityUnavailable $qualityIpv4Observation UNAVAILABLE enforcement-or-route-unverified $networkNow $networkGeneration
+            $qualityIpv6Observation = Set-QualityUnavailable $qualityIpv6Observation UNAVAILABLE enforcement-or-route-unverified $networkNow $networkGeneration
         }
         $networkPolicy = Get-NetworkPolicyDecision -VpnObservation $networkState.Vpn -Now $networkNow -Generation $networkGeneration
         $vpnCandidate = ($networkPolicy.Action -eq 'AllowProcess')
@@ -1484,7 +1602,7 @@ try {
             $claudeProcesses = @(Get-ClaudeProcesses)
         }
 
-        Show-Status -ClaudeProcesses $claudeProcesses -VpnObservation $networkState.Vpn -ProtectionObservation $networkState.Protection -DnsConfigurationObservation $networkState.DnsConfiguration -DnsConfigurationSummary $networkState.DnsConfigurationSummary -DnsLeakObservation $networkState.DnsLeak -TrafficObservation $networkState.Traffic -PublicIpv4Observation $publicIpv4Observation -PublicIpv6Observation $publicIpv6Observation -NetworkNow $networkNow -NetworkGeneration $networkGeneration -NetworkLifecycle $networkLifecycle -NetworkPolicy $networkPolicy -AutoKilled $autoKilled `
+        Show-Status -ClaudeProcesses $claudeProcesses -VpnObservation $networkState.Vpn -ProtectionObservation $networkState.Protection -DnsConfigurationObservation $networkState.DnsConfiguration -DnsConfigurationSummary $networkState.DnsConfigurationSummary -DnsLeakObservation $networkState.DnsLeak -TrafficObservation $networkState.Traffic -PublicIpv4Observation $publicIpv4Observation -PublicIpv6Observation $publicIpv6Observation -QualityIpv4Observation $qualityIpv4Observation -QualityIpv6Observation $qualityIpv6Observation -NetworkNow $networkNow -NetworkGeneration $networkGeneration -NetworkLifecycle $networkLifecycle -NetworkPolicy $networkPolicy -AutoKilled $autoKilled `
             -AutoKillReason $autoKillReason -CurrentTimeZone $currentTimeZone `
             -TargetTimeZone $targetTimeZone -TimeZoneSynced $timeZoneSynced `
             -TimeZoneChangeFailed $timeZoneChangeFailed -TimeZoneChangedTo $timeZoneChangedTo `

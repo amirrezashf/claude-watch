@@ -98,6 +98,18 @@ attribution, capture permission, or enforcement. Every live session needs a
 new explicit confirmation, a metadata-only capture filter limited to owned
 test traffic, bounded duration, cleanup proof, and receiver-side evidence.
 
+## Phase 11 boundary
+
+`CLAUDE_WATCH_QUALITY_MONITORING` defaults to `disabled`. Setting it to
+`enabled` currently reports only the enforcement gate; it must not result in
+`ping`, `Test-Connection`, DNS resolution, a background worker, or a route-only
+exception while `protection` is `UNAVAILABLE`. Validated bounded settings are
+the interval (minimum 30000 ms), batch/per-probe deadlines, 3–10 sample budget,
+minimum successful-evidence count, two numeric global IPv4/IPv6 destinations,
+and ordered GOOD/FAIR RTT, jitter, and loss thresholds. A future worker must
+use the existing generation, single-flight, cancellation, and cleanup contract;
+quality may not affect the process policy.
+
 ## Official references
 
 - [Apple: change date and time on Mac](https://support.apple.com/guide/mac-help/change-the-date-and-time-mchlp2996/mac) — user-facing time-zone behavior; privileged command behavior still needs platform testing.
@@ -108,6 +120,8 @@ test traffic, bounded duration, cleanup proof, and receiver-side evidence.
 - [GNU Bash `SECONDS`](https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html) — Bash 3.2 fallback timing is system-clock-derived; a backwards observation is rejected as stale. macOS prefers the locally available `Time::HiRes` monotonic clock when present.
 - [Microsoft `Stopwatch`](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.stopwatch.gettimestamp) — Windows uses elapsed stopwatch time for observation freshness and terminal refresh deadlines rather than `Get-Date` wall-clock deadlines.
 - [Microsoft `Stop-Job`](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/stop-job?view=powershell-5.1) and [Remove-Job](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/remove-job?view=powershell-5.1) — future Windows diagnostic workers must be stopped and removed. Phase 03 starts no jobs; its scheduler is only a tested state contract.
+- [RFC 3393](https://www.rfc-editor.org/rfc/rfc3393.html) — delay variation terminology; Phase 11 documents its bounded RTT-based approximation rather than claiming a one-way measurement.
+- [Microsoft `Test-Connection`](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/test-connection?view=powershell-5.1) — future Windows ICMP work must use supported PowerShell 5.1 count, timeout, and family controls and structured result data, not localized console output.
 - [ipify API](https://www.ipify.org/) — the documented text defaults are `api.ipify.org` for IPv4 and `api6.ipify.org` for IPv6; the IPv6 endpoint fails when IPv6 is unavailable. Its API documentation says no visitor information is logged, but an endpoint still necessarily observes a connecting IP, so no active request is made in this phase.
 - [curl options](https://curl.se/docs/manpage.html) — `-4`/`-6`, HTTPS protocol restriction, bounded transfers, TLS validation, and zero redirects are required future-worker controls; the current Phase 08 model invokes none of them.
 - [IANA IPv4 special-purpose registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) and [IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) — Phase 08 rejects local, documentation, multicast, reserved, and other non-global classes rather than treating address syntax alone as public evidence.

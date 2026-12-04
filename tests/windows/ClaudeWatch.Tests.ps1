@@ -110,6 +110,34 @@ $enforcedProtection = New-NetworkObservation -Kind protection -Status ENFORCED -
 Assert-True (-not (Test-PublicIpProbeAllowed $routeEvidence.Vpn $routeEvidence.Routing $networkState.Protection 120 7)) 'unavailable enforcement blocks public-IP probes'
 Assert-True (Test-PublicIpProbeAllowed $routeEvidence.Vpn $routeEvidence.Routing $enforcedProtection 120 7) 'verified routing and enforcement permit public-IP probe dispatch'
 
+# Phase 11 remains pure in fixtures. No Test-Connection, DNS, or network
+# worker is invoked while enforcement is unavailable.
+$qualityMetrics = Get-QualitySampleMetrics 'reply:10,reply:30,timeout,reply:20,error,cancelled'
+Assert-Equal 4 $qualityMetrics.Sent 'quality counts transmitted probes only'
+Assert-Equal 3 $qualityMetrics.Replies 'quality counts ICMP replies separately'
+Assert-Equal 1 $qualityMetrics.Timeouts 'quality counts ICMP timeouts separately'
+Assert-Equal 1 $qualityMetrics.Errors 'quality retains local execution errors separately'
+Assert-Equal 1 $qualityMetrics.Cancelled 'quality retains cancelled samples separately'
+Assert-Equal 20 ([int]$qualityMetrics.MedianRttMilliseconds) 'quality median uses successful RTT values'
+Assert-Equal 20 ([int]$qualityMetrics.JitterMilliseconds) 'quality jitter excludes a reply after a timeout gap'
+Assert-Equal 25 ([int]$qualityMetrics.LossPercent) 'quality loss excludes errors and cancellation'
+$fractionalQualityMetrics = Get-QualitySampleMetrics 'reply:0.5,reply:1.5'
+Assert-Equal 1 ([int]$fractionalQualityMetrics.MedianRttMilliseconds) 'fractional RTT median is retained'
+Assert-Equal 1 $fractionalQualityMetrics.JitterMilliseconds 'fractional RTT jitter is retained'
+$totalLossMetrics = Get-QualitySampleMetrics 'timeout,timeout,timeout'
+Assert-Equal 100 ([int]$totalLossMetrics.LossPercent) 'total ICMP loss remains explicit'
+Assert-Equal 'UNKNOWN' (Get-QualityClassification $totalLossMetrics 3) 'total loss lacks successful RTT evidence'
+Assert-Equal 'GOOD' (Get-QualityClassification (Get-QualitySampleMetrics 'reply:80,reply:100,reply:90,reply:110') 3) 'quality threshold classification is deterministic'
+$qualityHold = Get-QualityHysteresisNext GOOD GOOD 0 POOR
+Assert-Equal 'GOOD' $qualityHold.Displayed 'first adverse quality window is held by hysteresis'
+Assert-Equal 'POOR' $qualityHold.Pending 'hysteresis records pending class'
+Assert-Equal 'POOR' (Get-QualityHysteresisNext GOOD POOR 1 POOR).Displayed 'second adverse quality window changes class'
+Assert-Equal 'UNKNOWN' (Get-QualityHysteresisNext GOOD GOOD 0 UNKNOWN).Displayed 'insufficient evidence is never reported as healthy'
+Assert-True (-not (Test-QualityDestination ipv4 '10.0.0.1')) 'private quality destination rejected'
+$qualityObservation = New-QualityObservation -Family ipv4 -Destination 1.1.1.1 -Status UNAVAILABLE -Classification UNKNOWN -Stability UNKNOWN -Sent 0 -Replies 0 -Timeouts 0 -Errors 0 -Cancelled 0 -MedianRttMilliseconds $null -JitterMilliseconds $null -LossPercent $null -LastSuccessAt 0 -ObservedAt 120 -ValidFor 50 -Generation 7 -ReasonCode enforcement-or-route-unverified
+Assert-Equal 'UNAVAILABLE' $qualityObservation.Status 'quality reports unavailable rather than dispatching through route-only evidence'
+Assert-Equal 'STALE' (Get-QualityObservationStatus $qualityObservation 171 7) 'expired quality observation is stale'
+
 # Phase 09 fixtures prove classification only. They do not resolve names,
 # inspect traffic, change networking, or invoke a local capture.
 $dnsSummary = Get-DnsConfigurationSummary -DnsServerAddressProvider { $Fixtures.DnsServerAddresses | ForEach-Object { [pscustomobject]$_ } }

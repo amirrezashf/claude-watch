@@ -100,6 +100,26 @@ existing local process-policy allowance after a current, fresh `VERIFIED`
 route observation. `protection` stays independently `UNAVAILABLE`, so the
 lifecycle design cannot claim a fail-closed traffic path.
 
+## Connection quality (Phase 11)
+
+Phase 11 has an independent, in-memory ICMP record per numeric global
+destination, IP family, method, and generation. It keeps sent, reply, timeout,
+local-error, and cancelled counts distinct. Median RTT is calculated from
+successful replies; jitter is mean absolute RTT difference only between
+successive replies in an uninterrupted sequence; packet loss is
+`timeouts / sent`. Errors/cancellations are excluded from loss. The model does
+not combine families, destinations, methods, or generations, and never maps a
+TCP/HTTPS failure into packet loss or RTT.
+
+Current terminal records are `DISABLED` or `UNAVAILABLE`, because probe
+dispatch has the same strict fresh `VERIFIED` VPN/routing plus independent
+`ENFORCED` protection gate as active public-IP work. Phase 07's adapter remains
+`UNAVAILABLE`, so the project does not invoke `ping`/`Test-Connection`, resolve
+a quality destination, or start a worker. A future worker must share the
+bounded single-flight/cancellation lifecycle, invalidate all windows on a
+generation transition or resume, discard late results, and never affect
+`NetworkPolicyDecision`.
+
 ## Process safety boundary (Phase 02)
 
 The macOS collector reads `pid`, `ppid`, exact start time, and executable path from `ps`; it never treats process arguments as identity. A confirmed target must be in the verified official `/Applications/Claude.app` bundle. Helper binaries are accepted only from the explicit Electron helper paths and only when their direct parent is the independently confirmed desktop executable. The collector does not recursively trust or terminate descendants.

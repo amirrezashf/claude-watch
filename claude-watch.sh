@@ -24,6 +24,20 @@ PUBLIC_IP_TIMEOUT_MS=${CLAUDE_WATCH_PUBLIC_IP_TIMEOUT_MS:-3000}
 PUBLIC_IP_RETRY_LIMIT=${CLAUDE_WATCH_PUBLIC_IP_RETRY_LIMIT:-1}
 PUBLIC_IPV4_ENDPOINTS=${CLAUDE_WATCH_PUBLIC_IPV4_ENDPOINTS:-'https://api.ipify.org'}
 PUBLIC_IPV6_ENDPOINTS=${CLAUDE_WATCH_PUBLIC_IPV6_ENDPOINTS:-'https://api6.ipify.org'}
+QUALITY_MONITORING=${CLAUDE_WATCH_QUALITY_MONITORING:-disabled}
+QUALITY_INTERVAL_MS=${CLAUDE_WATCH_QUALITY_INTERVAL_MS:-30000}
+QUALITY_TIMEOUT_MS=${CLAUDE_WATCH_QUALITY_TIMEOUT_MS:-5000}
+QUALITY_PROBE_TIMEOUT_MS=${CLAUDE_WATCH_QUALITY_PROBE_TIMEOUT_MS:-1000}
+QUALITY_SAMPLE_COUNT=${CLAUDE_WATCH_QUALITY_SAMPLE_COUNT:-4}
+QUALITY_MINIMUM_SAMPLES=${CLAUDE_WATCH_QUALITY_MINIMUM_SAMPLES:-3}
+QUALITY_IPV4_DESTINATION=${CLAUDE_WATCH_QUALITY_IPV4_DESTINATION:-1.1.1.1}
+QUALITY_IPV6_DESTINATION=${CLAUDE_WATCH_QUALITY_IPV6_DESTINATION:-2606:4700:4700::1111}
+QUALITY_GOOD_RTT_MS=${CLAUDE_WATCH_QUALITY_GOOD_RTT_MS:-100}
+QUALITY_GOOD_JITTER_MS=${CLAUDE_WATCH_QUALITY_GOOD_JITTER_MS:-40}
+QUALITY_GOOD_LOSS_PERCENT=${CLAUDE_WATCH_QUALITY_GOOD_LOSS_PERCENT:-5}
+QUALITY_FAIR_RTT_MS=${CLAUDE_WATCH_QUALITY_FAIR_RTT_MS:-200}
+QUALITY_FAIR_JITTER_MS=${CLAUDE_WATCH_QUALITY_FAIR_JITTER_MS:-80}
+QUALITY_FAIR_LOSS_PERCENT=${CLAUDE_WATCH_QUALITY_FAIR_LOSS_PERCENT:-20}
 VPN_INTERFACE=${CLAUDE_WATCH_VPN_INTERFACE:-}
 IPV6_POLICY=${CLAUDE_WATCH_IPV6_POLICY:-required}
 ROUTE_DESTINATIONS_IPV4=${CLAUDE_WATCH_ROUTE_DESTINATIONS_IPV4:-'1.1.1.1,8.8.8.8'}
@@ -86,6 +100,16 @@ claude_watch_validate_configuration() {
     claude_watch_network_nonnegative_integer "$PUBLIC_IP_RETRY_LIMIT" && (( PUBLIC_IP_RETRY_LIMIT <= 3 )) || return 1
     claude_watch_public_ip_endpoint_list_is_valid "$PUBLIC_IPV4_ENDPOINTS" || return 1
     claude_watch_public_ip_endpoint_list_is_valid "$PUBLIC_IPV6_ENDPOINTS" || return 1
+    [[ "$QUALITY_MONITORING" == disabled || "$QUALITY_MONITORING" == enabled ]] || return 1
+    claude_watch_network_nonnegative_integer "$QUALITY_INTERVAL_MS" && (( QUALITY_INTERVAL_MS >= 30000 )) || return 1
+    claude_watch_network_nonnegative_integer "$QUALITY_TIMEOUT_MS" && (( QUALITY_TIMEOUT_MS > 0 && QUALITY_TIMEOUT_MS <= QUALITY_INTERVAL_MS )) || return 1
+    claude_watch_network_nonnegative_integer "$QUALITY_PROBE_TIMEOUT_MS" && (( QUALITY_PROBE_TIMEOUT_MS > 0 && QUALITY_PROBE_TIMEOUT_MS <= QUALITY_TIMEOUT_MS )) || return 1
+    claude_watch_network_nonnegative_integer "$QUALITY_SAMPLE_COUNT" && (( QUALITY_SAMPLE_COUNT >= 3 && QUALITY_SAMPLE_COUNT <= 10 )) || return 1
+    claude_watch_network_nonnegative_integer "$QUALITY_MINIMUM_SAMPLES" && (( QUALITY_MINIMUM_SAMPLES >= 3 && QUALITY_MINIMUM_SAMPLES <= QUALITY_SAMPLE_COUNT )) || return 1
+    claude_watch_quality_destination_is_valid ipv4 "$QUALITY_IPV4_DESTINATION" || return 1
+    claude_watch_quality_destination_is_valid ipv6 "$QUALITY_IPV6_DESTINATION" || return 1
+    for quality_threshold in "$QUALITY_GOOD_RTT_MS" "$QUALITY_GOOD_JITTER_MS" "$QUALITY_GOOD_LOSS_PERCENT" "$QUALITY_FAIR_RTT_MS" "$QUALITY_FAIR_JITTER_MS" "$QUALITY_FAIR_LOSS_PERCENT"; do claude_watch_network_nonnegative_integer "$quality_threshold" || return 1; done
+    (( QUALITY_GOOD_RTT_MS <= QUALITY_FAIR_RTT_MS && QUALITY_GOOD_JITTER_MS <= QUALITY_FAIR_JITTER_MS && QUALITY_GOOD_LOSS_PERCENT <= QUALITY_FAIR_LOSS_PERCENT )) || return 1
     [[ "$IPV6_POLICY" == required || "$IPV6_POLICY" == disabled ]] || return 1
 }
 
@@ -201,6 +225,8 @@ claude_watch_invalidate_network_evidence() {
     CLAUDE_WATCH_INTERNET_OBSERVATION=$(claude_watch_network_observation_create internet UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
     CLAUDE_WATCH_DNS_OBSERVATION=$(claude_watch_network_observation_create dns UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
     CLAUDE_WATCH_QUALITY_OBSERVATION=$(claude_watch_network_observation_create quality UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_QUALITY_IPV4_OBSERVATION=$(claude_watch_quality_observation_create ipv4 "$QUALITY_IPV4_DESTINATION" icmp-echo UNKNOWN UNKNOWN UNKNOWN 0 0 0 0 0 - - - 0 "$now" 0 "$generation" "$reason") || return 1
+    CLAUDE_WATCH_QUALITY_IPV6_OBSERVATION=$(claude_watch_quality_observation_create ipv6 "$QUALITY_IPV6_DESTINATION" icmp-echo UNKNOWN UNKNOWN UNKNOWN 0 0 0 0 0 - - - 0 "$now" 0 "$generation" "$reason") || return 1
     CLAUDE_WATCH_DNS_CONFIGURATION_OBSERVATION=$(claude_watch_network_observation_create dns UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
     CLAUDE_WATCH_DNS_LEAK_OBSERVATION=$(claude_watch_network_observation_create dns UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
     CLAUDE_WATCH_TRAFFIC_OBSERVATION=$(claude_watch_network_observation_create traffic UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
@@ -742,6 +768,39 @@ claude_watch_initialize_public_ip_observations() {
     CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION=$(claude_watch_public_ip_observation_create ipv6 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled)
 }
 
+claude_watch_initialize_quality_observations() {
+    CLAUDE_WATCH_QUALITY_IPV4_OBSERVATION=$(claude_watch_quality_observation_create ipv4 "$QUALITY_IPV4_DESTINATION" icmp-echo DISABLED UNKNOWN UNKNOWN 0 0 0 0 0 - - - 0 0 0 0 monitoring-disabled) || return 1
+    CLAUDE_WATCH_QUALITY_IPV6_OBSERVATION=$(claude_watch_quality_observation_create ipv6 "$QUALITY_IPV6_DESTINATION" icmp-echo DISABLED UNKNOWN UNKNOWN 0 0 0 0 0 - - - 0 0 0 0 monitoring-disabled)
+}
+
+# No native enforcement adapter exists in this project.  Therefore even an
+# opt-in quality setting must not resolve a name or send an ICMP echo request.
+claude_watch_refresh_quality_availability() {
+    local now="$1" generation="$2" status reason
+    if [[ "$QUALITY_MONITORING" == disabled ]]; then
+        status=DISABLED; reason=monitoring-disabled
+    elif claude_watch_public_ip_probe_allowed "$CLAUDE_WATCH_VPN_OBSERVATION" "$CLAUDE_WATCH_ROUTING_OBSERVATION" "$CLAUDE_WATCH_PROTECTION_OBSERVATION" "$now" "$generation"; then
+        status=UNAVAILABLE; reason=quality-worker-unavailable
+    else
+        status=UNAVAILABLE; reason=enforcement-or-route-unverified
+    fi
+    CLAUDE_WATCH_QUALITY_IPV4_OBSERVATION=$(claude_watch_quality_observation_create ipv4 "$QUALITY_IPV4_DESTINATION" icmp-echo "$status" UNKNOWN UNKNOWN 0 0 0 0 0 - - - 0 "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation" "$reason") || return 1
+    CLAUDE_WATCH_QUALITY_IPV6_OBSERVATION=$(claude_watch_quality_observation_create ipv6 "$QUALITY_IPV6_DESTINATION" icmp-echo "$status" UNKNOWN UNKNOWN 0 0 0 0 0 - - - 0 "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation" "$reason")
+}
+
+claude_watch_render_quality_observation() {
+    local record="$1" now="$2" generation="$3" family destination status classification stability sent replies median jitter loss observed reason
+    IFS='|' read -r family destination _ status classification stability sent replies _ _ _ median jitter loss _ observed _ _ reason <<EOF
+$record
+EOF
+    status=$(claude_watch_quality_observation_status "$record" "$now" "$generation")
+    if [[ "$status" == CURRENT ]]; then
+        printf '%s/%s: %s %s (rtt=%sms; jitter=%sms; loss=%s%%; samples=%s/%s; last=%sms)' "$family" "$destination" "$classification" "$stability" "$median" "$jitter" "$loss" "$replies" "$sent" "$observed"
+    else
+        printf '%s/%s: %s (%s)' "$family" "$destination" "$status" "$reason"
+    fi
+}
+
 # Phase 08 intentionally has no route-only escape hatch.  The current product
 # has no validated native enforcement adapter, so even an explicit `enabled`
 # setting only reports the honest unavailable state and starts no DNS/HTTP work.
@@ -1060,6 +1119,7 @@ CLAUDE_WATCH_LIFECYCLE_MONITOR_START_FAILED=false
 CLAUDE_WATCH_LAST_WALL_SECONDS=''
 CLAUDE_WATCH_LAST_RECONCILIATION_AT=0
 claude_watch_initialize_public_ip_observations || exit 2
+claude_watch_initialize_quality_observations || exit 2
 
 while true; do
     printf '\033[H'
@@ -1114,6 +1174,7 @@ while true; do
     claude_watch_poll_connectivity_worker "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"
     claude_watch_start_connectivity_worker "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"
     claude_watch_refresh_public_ip_availability "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION" || true
+    claude_watch_refresh_quality_availability "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION" || true
     network_policy=$(claude_watch_network_policy_evaluate "$CLAUDE_WATCH_VPN_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     vpn_effective_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_VPN_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     if claude_watch_network_is_positive_vpn "$CLAUDE_WATCH_VPN_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"; then
@@ -1282,6 +1343,9 @@ EOF
     public_ipv4=$(claude_watch_render_public_ip_observation IPv4 "$CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     public_ipv6=$(claude_watch_render_public_ip_observation IPv6 "$CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     printf '\033[2K%b\n' "${YELLOW}${BOLD}PUBLIC IP MONITORING: ${PUBLIC_IP_MONITORING}; ${public_ipv4}; ${public_ipv6}. Public IP never authorizes traffic or proves routing.${RESET}"
+    quality_ipv4=$(claude_watch_render_quality_observation "$CLAUDE_WATCH_QUALITY_IPV4_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
+    quality_ipv6=$(claude_watch_render_quality_observation "$CLAUDE_WATCH_QUALITY_IPV6_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
+    printf '\033[2K%b\n' "${YELLOW}${BOLD}CONNECTION QUALITY: ${QUALITY_MONITORING}; ${quality_ipv4}; ${quality_ipv6}. ICMP quality is independent of VPN verification, diagnostics, and process policy.${RESET}"
     lifecycle_reason=$(claude_watch_lifecycle_reason "$CLAUDE_WATCH_LIFECYCLE_STATE")
     lifecycle_generation=$(claude_watch_lifecycle_generation "$CLAUDE_WATCH_LIFECYCLE_STATE")
     lifecycle_pending=$(printf '%s\n' "$CLAUDE_WATCH_LIFECYCLE_STATE" | awk -F '|' '{ print $4 }')

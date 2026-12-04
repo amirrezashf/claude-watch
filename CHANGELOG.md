@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Phase 11 (partial, active measurement blocked)
+
+- Added cross-platform deterministic ICMP-quality models scoped by numeric destination, IP family, method, and network generation. They calculate median successful RTT, uninterrupted-success delay variation, packet loss, sample/error/cancellation counts, stability, and conservative GOOD/FAIR/POOR/UNKNOWN classification with hysteresis.
+- Added bounded validated configuration, concise terminal capability status, lifecycle-generation invalidation, and fixture coverage for threshold boundaries, total/zero loss, intermittent replies, local errors, cancellation, malformed input, insufficient evidence, and the mandatory enforcement gate.
+- No ICMP echo, DNS resolution, worker, network configuration change, privilege request, telemetry, persistent history, or process-policy change was added. Current active measurement remains `UNAVAILABLE` until a product-owned adapter truthfully reports `ENFORCED`; Windows execution remains NOT RUN in the authorized scope.
+
 ## Unreleased — Phase 10 (partial, lifecycle traffic coverage unavailable)
 
 - Added normalized lifecycle generations, event-storm coalescing, immediate invalidation of affected observations, stale-result rejection, bounded diagnostic cancellation, concise terminal status, and deterministic Bash and Windows fixture coverage.

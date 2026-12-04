@@ -85,6 +85,12 @@ Phase 10 treats network/power notifications as invalidation hints, never as a tr
 
 Event delivery does not provide leak prevention or continuous traffic protection. `NETWORK ENFORCEMENT` remains `UNAVAILABLE`; traffic proof is not available. An authorized macOS Wi-Fi off/on cycle and short sleep/wake cycle validated lifecycle-token delivery only. See [Phase 10 lifecycle management](docs/PHASE_10_NETWORK_LIFECYCLE.md) for configuration, recovery, and separate platform evidence.
 
+### Connection quality monitoring (Phase 11)
+
+Phase 11 adds deterministic, in-memory ICMP-quality models for independently scoped IPv4 and IPv6 destinations: median successful RTT, mean absolute difference of successive successful RTTs in an uninterrupted sequence (labelled jitter), and unanswered transmitted ICMP probes divided by transmitted probes (packet loss). Errors local to a command and cancelled samples are neither replies nor packet loss; incomplete evidence is `UNKNOWN`, never zero. Initial configurable thresholds are `GOOD` <=100 ms RTT, <=40 ms jitter, <=5% loss; `FAIR` <=200 ms, <=80 ms, <=20% loss; the remainder is `POOR`. Two consecutive known windows are required for a class transition; `UNKNOWN` applies immediately.
+
+Active measurement defaults to `CLAUDE_WATCH_QUALITY_MONITORING=disabled` and remains `UNAVAILABLE` if enabled: this product has no verified `ENFORCED` adapter. It sends no ICMP/DNS traffic, starts no quality worker, and retains no sample history in the current release. Quality neither authorizes/denies VPN state nor changes diagnostics, enforcement, DNS/leak results, or process termination. Details, privacy implications, configuration, formulas, and platform evidence are in [the Phase 11 record](docs/PHASE_11_CONNECTION_QUALITY.md).
+
 ## Requirements and support status
 
 Intended compatibility is macOS with the included Bash 3.2 and Windows 10/11 with Windows PowerShell 5.1. The monitor also needs the platform commands it invokes (`ps`, `scutil`, `netstat`, `systemsetup`, `codesign`, and `/usr/libexec/PlistBuddy` on macOS; supported networking cmdlets and CIM on Windows). Time-zone changes can request administrator credentials/UAC. Phase 08's deterministic IPv6 validation uses the system Perl `Socket` module already used by the macOS timing path; no dependency was added.

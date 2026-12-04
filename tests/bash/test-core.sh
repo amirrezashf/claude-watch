@@ -121,6 +121,38 @@ assert_equals 'UNAVAILABLE' "$(claude_watch_public_ip_observation_field "$CLAUDE
 assert_equals 'enforcement-or-route-unverified' "$(claude_watch_public_ip_observation_field "$CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION" 9)" 'no route-only public-IP probe path exists'
 PUBLIC_IP_MONITORING=disabled
 
+# Phase 11 metrics are pure fixture data. They do not invoke ping, resolve a
+# name, alter a route, or start a worker.  Local errors/cancellation must not
+# become packet loss, and reply gaps do not create a jitter delta.
+assert_equals '4|3|1|1|1|20.00|20.00|25.00' \
+    "$(claude_watch_quality_samples_metrics 'reply:10,reply:30,timeout,reply:20,error,cancelled')" 'quality metrics separate replies timeouts errors and cancellation'
+assert_equals '2|2|0|0|0|1.00|1.00|0.00' \
+    "$(claude_watch_quality_samples_metrics 'reply:0.5,reply:1.5')" 'fractional RTT values preserve precision'
+assert_equals '3|0|3|0|0|-|-|100.00' \
+    "$(claude_watch_quality_samples_metrics 'timeout,timeout,timeout')" 'total ICMP loss remains explicit without RTT metrics'
+quality_good=$(claude_watch_quality_observation_from_samples ipv4 1.1.1.1 'reply:80,reply:100,reply:90,reply:110' 200 50 7 3)
+assert_equals 'GOOD' "$(printf '%s\n' "$quality_good" | awk -F '|' '{ print $5 }')" 'median, jitter and zero loss classify as good'
+assert_equals 'STABLE' "$(printf '%s\n' "$quality_good" | awk -F '|' '{ print $6 }')" 'all replies and good quality are stable'
+quality_total_loss=$(claude_watch_quality_observation_from_samples ipv4 1.1.1.1 'timeout,timeout,timeout' 200 50 7 3)
+assert_equals 'UNKNOWN' "$(printf '%s\n' "$quality_total_loss" | awk -F '|' '{ print $5 }')" 'total loss lacks successful RTT evidence and is unknown overall'
+assert_equals '100.00' "$(printf '%s\n' "$quality_total_loss" | awk -F '|' '{ print $14 }')" 'total ICMP loss percentage is retained'
+assert_equals 'STALE' "$(claude_watch_quality_observation_status "$quality_good" 251 7)" 'expired quality observation is stale'
+assert_equals 'STALE' "$(claude_watch_quality_observation_status "$quality_good" 200 8)" 'obsolete quality generation is stale'
+assert_equals 'GOOD|GOOD|0' "$(claude_watch_quality_hysteresis_next UNKNOWN UNKNOWN 0 GOOD)" 'first complete quality window is displayed'
+assert_equals 'GOOD|POOR|1' "$(claude_watch_quality_hysteresis_next GOOD GOOD 0 POOR)" 'first adverse transition is held by hysteresis'
+assert_equals 'POOR|POOR|0' "$(claude_watch_quality_hysteresis_next GOOD POOR 1 POOR)" 'second adverse window completes hysteresis transition'
+assert_equals 'UNKNOWN|UNKNOWN|0' "$(claude_watch_quality_hysteresis_next GOOD GOOD 0 UNKNOWN)" 'insufficient evidence never reuses a healthy status'
+assert_fails 'malformed quality sample is rejected' claude_watch_quality_samples_metrics 'reply:10,localized-output'
+assert_fails 'private quality destination is rejected' claude_watch_quality_destination_is_valid ipv4 10.0.0.1
+QUALITY_MONITORING=enabled
+QUALITY_IPV4_DESTINATION=1.1.1.1
+QUALITY_IPV6_DESTINATION=2606:4700:4700::1111
+claude_watch_initialize_quality_observations
+claude_watch_refresh_quality_availability 120 7
+assert_equals 'UNAVAILABLE' "$(printf '%s\n' "$CLAUDE_WATCH_QUALITY_IPV4_OBSERVATION" | awk -F '|' '{ print $4 }')" 'unavailable enforcement blocks quality probe dispatch'
+assert_equals 'enforcement-or-route-unverified' "$(printf '%s\n' "$CLAUDE_WATCH_QUALITY_IPV4_OBSERVATION" | awk -F '|' '{ print $19 }')" 'quality has no route-only ICMP path'
+QUALITY_MONITORING=disabled
+
 # Phase 09 fixtures are pure: a resolver configuration never becomes flow
 # evidence, and only an explicitly supplied authorized observer result can
 # produce a limited observed-path verdict.

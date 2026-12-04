@@ -562,6 +562,169 @@ claude_watch_public_ip_probe_allowed() {
         [[ "$(claude_watch_network_effective_status "$protection" "$now" "$generation")" == ENFORCED ]]
 }
 
+# Phase 11 keeps ICMP quality data separate from route, connectivity, and
+# process-policy observations.  A record describes one destination and one
+# address family only:
+# family|destination|method|status|classification|stability|sent|replies|timeouts|errors|cancelled|median-rtt-ms|jitter-ms|loss-percent|last-success-ms|observed-ms|valid-for-ms|generation|reason
+# Empty numeric metrics are represented by '-' rather than zero.  This is an
+# in-memory contract for a future enforcement-gated worker; it does not itself
+# dispatch a probe.
+claude_watch_quality_destination_is_valid() {
+    local family="$1" destination="$2"
+    claude_watch_public_ip_is_global "$family" "$destination"
+}
+
+claude_watch_quality_samples_metrics() {
+    local samples="$1" token value replies='' item
+    local sent=0 reply_count=0 timeouts=0 errors=0 cancelled=0
+    [[ -n "$samples" ]] || return 1
+    while IFS= read -r item; do
+        case "$item" in
+            reply:*)
+                value=${item#reply:}
+                [[ "$value" =~ ^[0-9]+(\.[0-9]{1,3})?$ ]] || return 1
+                awk -v value="$value" 'BEGIN { exit !(value > 0 && value <= 600000) }' || return 1
+                sent=$((sent + 1)); reply_count=$((reply_count + 1)); replies="${replies}${value}\n"
+                ;;
+            timeout) sent=$((sent + 1)); timeouts=$((timeouts + 1)) ;;
+            error) errors=$((errors + 1)) ;;
+            cancelled) cancelled=$((cancelled + 1)) ;;
+            *) return 1 ;;
+        esac
+    done <<EOF
+$(printf '%s' "$samples" | tr ',' '\n')
+EOF
+    # Local execution errors and cancelled samples are deliberately excluded
+    # from sent/loss.  Loss is unanswered transmitted ICMP probes only.
+    if (( reply_count == 0 )); then
+        printf '%s|%s|%s|%s|%s|-|-|%s' "$sent" "$reply_count" "$timeouts" "$errors" "$cancelled" \
+            "$(awk -v lost="$timeouts" -v total="$sent" 'BEGIN { if (total) printf "%.2f", 100 * lost / total; else print "-" }')"
+        return 0
+    fi
+    # Median and mean absolute difference are calculated only across
+    # successive successful replies in the uninterrupted sample sequence.
+    printf '%b' "$replies" | awk -v sent="$sent" -v timeouts="$timeouts" -v errors="$errors" -v cancelled="$cancelled" '
+        { value[++n] = $1 }
+        END {
+            for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (value[j] < value[i]) { t=value[i]; value[i]=value[j]; value[j]=t }
+            if (n % 2) median = value[(n + 1) / 2]; else median = (value[n / 2] + value[n / 2 + 1]) / 2
+            # Original reply order is unnecessary for the median but required
+            # for variation, so read it again through the preserved stream.
+            printf "%d|%d|%d|%d|%d|%.2f|", sent, n, timeouts, errors, cancelled, median
+        }
+    ' | {
+        IFS='|' read -r sent_out replies_out timeouts_out errors_out cancelled_out median_out
+        # Reconstruct ordered replies from the input; timeouts/errors/cancels
+        # break a sequence, so they do not create a cross-gap delta.
+        local previous='' difference_sum=0 difference_count=0 sample
+        while IFS= read -r sample; do
+            case "$sample" in
+                reply:*)
+                    value=${sample#reply:}
+                    if [[ -n "$previous" ]]; then
+                        difference_sum=$(awk -v sum="$difference_sum" -v current="$value" -v previous="$previous" 'BEGIN { difference = current - previous; if (difference < 0) difference = -difference; printf "%.3f", sum + difference }')
+                        difference_count=$((difference_count + 1))
+                    fi
+                    previous=$value
+                    ;;
+                *) previous='' ;;
+            esac
+        done <<EOF
+$(printf '%s' "$samples" | tr ',' '\n')
+EOF
+        if (( difference_count > 0 )); then
+            jitter=$(awk -v sum="$difference_sum" -v count="$difference_count" 'BEGIN { printf "%.2f", sum / count }')
+        else
+            jitter='-'
+        fi
+        loss=$(awk -v lost="$timeouts_out" -v total="$sent_out" 'BEGIN { if (total) printf "%.2f", 100 * lost / total; else print "-" }')
+        printf '%s|%s|%s|%s|%s|%s|%s|%s' "$sent_out" "$replies_out" "$timeouts_out" "$errors_out" "$cancelled_out" "$median_out" "$jitter" "$loss"
+    }
+}
+
+claude_watch_quality_classify() {
+    local sent="$1" replies="$2" median="$3" jitter="$4" loss="$5" minimum="$6"
+    local good_rtt="${7:-100}" good_jitter="${8:-40}" good_loss="${9:-5}" fair_rtt="${10:-200}" fair_jitter="${11:-80}" fair_loss="${12:-20}"
+    for value in "$sent" "$replies" "$minimum"; do claude_watch_network_nonnegative_integer "$value" || return 1; done
+    for value in "$good_rtt" "$good_jitter" "$good_loss" "$fair_rtt" "$fair_jitter" "$fair_loss"; do claude_watch_network_nonnegative_integer "$value" || return 1; done
+    (( good_rtt <= fair_rtt && good_jitter <= fair_jitter && good_loss <= fair_loss )) || return 1
+    # RTT and delay variation need at least two successive successful replies.
+    (( sent >= minimum && replies >= 2 )) || { printf 'UNKNOWN'; return 0; }
+    [[ "$median" != '-' && "$jitter" != '-' && "$loss" != '-' ]] || { printf 'UNKNOWN'; return 0; }
+    awk -v median="$median" -v jitter="$jitter" -v loss="$loss" -v good_rtt="$good_rtt" -v good_jitter="$good_jitter" -v good_loss="$good_loss" -v fair_rtt="$fair_rtt" -v fair_jitter="$fair_jitter" -v fair_loss="$fair_loss" 'BEGIN {
+        if (median <= good_rtt && jitter <= good_jitter && loss <= good_loss) print "GOOD";
+        else if (median <= fair_rtt && jitter <= fair_jitter && loss <= fair_loss) print "FAIR";
+        else print "POOR";
+    }'
+}
+
+claude_watch_quality_stability() {
+    local classification="$1" replies="$2" sent="$3"
+    [[ "$classification" == GOOD || "$classification" == FAIR || "$classification" == POOR || "$classification" == UNKNOWN ]] || return 1
+    if [[ "$classification" == UNKNOWN || "$sent" == 0 ]]; then printf 'UNKNOWN'
+    elif [[ "$classification" == GOOD && "$replies" == "$sent" ]]; then printf 'STABLE'
+    elif [[ "$classification" == POOR ]]; then printf 'UNSTABLE'
+    else printf 'VARIABLE'; fi
+}
+
+# State is displayed|pending-candidate|pending-count. A transition between
+# known classes requires two consecutive rolling windows; insufficient data is
+# immediately UNKNOWN and never reuses an earlier healthy-looking value.
+claude_watch_quality_hysteresis_next() {
+    local displayed="$1" pending="$2" count="$3" candidate="$4"
+    [[ "$displayed" == GOOD || "$displayed" == FAIR || "$displayed" == POOR || "$displayed" == UNKNOWN ]] || return 1
+    [[ "$pending" == GOOD || "$pending" == FAIR || "$pending" == POOR || "$pending" == UNKNOWN ]] || return 1
+    claude_watch_network_nonnegative_integer "$count" || return 1
+    [[ "$candidate" == GOOD || "$candidate" == FAIR || "$candidate" == POOR || "$candidate" == UNKNOWN ]] || return 1
+    if [[ "$candidate" == UNKNOWN ]]; then printf 'UNKNOWN|UNKNOWN|0'
+    elif [[ "$displayed" == UNKNOWN || "$displayed" == "$candidate" ]]; then printf '%s|%s|0' "$candidate" "$candidate"
+    elif [[ "$pending" == "$candidate" && "$count" -ge 1 ]]; then printf '%s|%s|0' "$candidate" "$candidate"
+    else printf '%s|%s|1' "$displayed" "$candidate"; fi
+}
+
+claude_watch_quality_observation_create() {
+    local family="$1" destination="$2" method="$3" status="$4" classification="$5" stability="$6"
+    local sent="$7" replies="$8" timeouts="$9" errors="${10}" cancelled="${11}" median="${12}" jitter="${13}" loss="${14}" last_success="${15}" observed_at="${16}" valid_for="${17}" generation="${18}" reason="${19}"
+    claude_watch_quality_destination_is_valid "$family" "$destination" || return 1
+    [[ "$method" == icmp-echo ]] || return 1
+    [[ "$status" == DISABLED || "$status" == UNAVAILABLE || "$status" == UNKNOWN || "$status" == CURRENT ]] || return 1
+    [[ "$classification" == GOOD || "$classification" == FAIR || "$classification" == POOR || "$classification" == UNKNOWN ]] || return 1
+    [[ "$stability" == STABLE || "$stability" == VARIABLE || "$stability" == UNSTABLE || "$stability" == UNKNOWN ]] || return 1
+    for value in "$sent" "$replies" "$timeouts" "$errors" "$cancelled" "$last_success" "$observed_at" "$valid_for" "$generation"; do claude_watch_network_nonnegative_integer "$value" || return 1; done
+    [[ "$median" == '-' || "$median" =~ ^[0-9]+(\.[0-9]{1,2})?$ ]] || return 1
+    [[ "$jitter" == '-' || "$jitter" =~ ^[0-9]+(\.[0-9]{1,2})?$ ]] || return 1
+    [[ "$loss" == '-' || "$loss" =~ ^(100|[0-9]{1,2})(\.[0-9]{1,2})?$ ]] || return 1
+    (( replies + timeouts == sent && replies <= sent )) || return 1
+    claude_watch_network_safe_token "$reason" || return 1
+    printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' \
+        "$family" "$destination" "$method" "$status" "$classification" "$stability" "$sent" "$replies" "$timeouts" "$errors" "$cancelled" "$median" "$jitter" "$loss" "$last_success" "$observed_at" "$valid_for" "$generation" "$reason"
+}
+
+claude_watch_quality_observation_status() {
+    local record="$1" now="$2" generation="$3"
+    local family destination method status classification stability sent replies timeouts errors cancelled median jitter loss last_success observed_at valid_for record_generation reason
+    IFS='|' read -r family destination method status classification stability sent replies timeouts errors cancelled median jitter loss last_success observed_at valid_for record_generation reason <<EOF
+$record
+EOF
+    claude_watch_quality_observation_create "$family" "$destination" "$method" "$status" "$classification" "$stability" "$sent" "$replies" "$timeouts" "$errors" "$cancelled" "$median" "$jitter" "$loss" "$last_success" "$observed_at" "$valid_for" "$record_generation" "$reason" >/dev/null || { printf 'UNKNOWN'; return 0; }
+    claude_watch_network_nonnegative_integer "$now" && claude_watch_network_nonnegative_integer "$generation" || { printf 'UNKNOWN'; return 0; }
+    if [[ "$record_generation" != "$generation" || "$now" -lt "$observed_at" || $((now - observed_at)) -gt "$valid_for" ]]; then printf 'STALE'; else printf '%s' "$status"; fi
+}
+
+claude_watch_quality_observation_from_samples() {
+    local family="$1" destination="$2" samples="$3" now="$4" valid_for="$5" generation="$6" minimum="$7"
+    local good_rtt="${8:-100}" good_jitter="${9:-40}" good_loss="${10:-5}" fair_rtt="${11:-200}" fair_jitter="${12:-80}" fair_loss="${13:-20}"
+    local metrics sent replies timeouts errors cancelled median jitter loss classification stability last_success
+    metrics=$(claude_watch_quality_samples_metrics "$samples") || return 1
+    IFS='|' read -r sent replies timeouts errors cancelled median jitter loss <<EOF
+$metrics
+EOF
+    classification=$(claude_watch_quality_classify "$sent" "$replies" "$median" "$jitter" "$loss" "$minimum" "$good_rtt" "$good_jitter" "$good_loss" "$fair_rtt" "$fair_jitter" "$fair_loss") || return 1
+    stability=$(claude_watch_quality_stability "$classification" "$replies" "$sent") || return 1
+    last_success=0; (( replies > 0 )) && last_success=$now
+    claude_watch_quality_observation_create "$family" "$destination" icmp-echo CURRENT "$classification" "$stability" "$sent" "$replies" "$timeouts" "$errors" "$cancelled" "$median" "$jitter" "$loss" "$last_success" "$now" "$valid_for" "$generation" measured
+}
+
 # Phase 09 keeps DNS configuration, DNS health, DNS-flow evidence, and
 # application-flow evidence separate.  Configuration is useful context but is
 # never proof that a resolver was contacted.  The summary intentionally keeps
