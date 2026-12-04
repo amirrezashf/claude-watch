@@ -80,6 +80,17 @@ $networkState = Get-NetworkState -ObservedAt 100 -Generation 7 -CommandAvailable
 Assert-Equal 'NOT_IMPLEMENTED' $networkState.Internet.Status 'internet probe is explicitly deferred'
 Assert-Equal 'UNAVAILABLE' $networkState.Protection.Status 'network enforcement availability is explicit'
 
+Assert-True (Test-PublicIpAddress -Family ipv4 -Address '8.8.8.8') 'public IPv4 accepted'
+Assert-True (Test-PublicIpAddress -Family ipv6 -Address '2606:4700:4700::1111') 'public IPv6 accepted'
+Assert-True (-not (Test-PublicIpAddress -Family ipv4 -Address '10.0.0.1')) 'private IPv4 rejected'
+Assert-True (-not (Test-PublicIpEndpointList 'https://127.0.0.1')) 'unsafe endpoint rejected'
+$publicIpv4 = New-PublicIpObservation ipv4 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled
+$publicIpv4 = Update-PublicIpObservationSuccess $publicIpv4 '8.8.8.8' ipify 100 50 7
+Assert-Equal 'BASELINE' $publicIpv4.Status 'first public IPv4 is baseline'
+$enforcedProtection = New-NetworkObservation -Kind protection -Status ENFORCED -Source fixture -ReasonCode adapter-verified -ObservedAt 100 -ValidFor 50 -Generation 7
+Assert-True (-not (Test-PublicIpProbeAllowed $routeEvidence.Vpn $routeEvidence.Routing $networkState.Protection 120 7)) 'unavailable enforcement blocks public-IP probes'
+Assert-True (Test-PublicIpProbeAllowed $routeEvidence.Vpn $routeEvidence.Routing $enforcedProtection 120 7) 'verified routing and enforcement permit public-IP probes'
+
 $schedule = New-NetworkDiagnosticSchedule
 Assert-True (Start-NetworkDiagnosticSchedule -Schedule $schedule -Now 100 -Generation 7 -Interval 50) 'diagnostic schedule starts'
 Assert-True (-not (Start-NetworkDiagnosticSchedule -Schedule $schedule -Now 101 -Generation 7 -Interval 50)) 'single-flight rejects duplicate schedule'

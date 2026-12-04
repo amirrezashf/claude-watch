@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Phase 08 (partial, active monitoring blocked)
+
+- Added in-memory IPv4/IPv6 validation, baseline/change/stale/disagreement state, safe endpoint configuration, terminal status, and the verified-route plus `ENFORCED` adapter dispatch gate.
+- Did not send a public-IP request, change route/DNS/proxy/firewall settings, persist/log an address, or claim a VPN/application-traffic/leak result. Active probing remains unavailable until a validated native enforcement adapter exists.
+
 ## Unreleased — Phase 07 (blocked enforcement implementation)
 
 - Recorded the owner decision to cancel native macOS delivery for the current

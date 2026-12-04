@@ -60,6 +60,23 @@ assert_fails 'malformed network observation rejected' claude_watch_network_obser
 protection_observation=$(claude_watch_network_observation_create protection UNAVAILABLE phase-07 macos-network-extension-unavailable 100 50 7)
 assert_equals 'UNAVAILABLE' "$(claude_watch_network_effective_status "$protection_observation" 120 7)" 'unavailable enforcement is explicit and fresh'
 
+assert_equals 'true' "$(claude_watch_public_ip_is_global ipv4 8.8.8.8 && printf true || printf false)" 'public IPv4 accepted'
+assert_equals 'true' "$(claude_watch_public_ip_is_global ipv6 2606:4700:4700::1111 && printf true || printf false)" 'public IPv6 accepted'
+assert_fails 'private IPv4 rejected' claude_watch_public_ip_is_global ipv4 10.0.0.1
+assert_fails 'IPv6 loopback rejected' claude_watch_public_ip_is_global ipv6 ::1
+assert_fails 'unsafe endpoint rejected' claude_watch_public_ip_endpoint_list_is_valid 'https://127.0.0.1'
+public_ipv4=$(claude_watch_public_ip_observation_create ipv4 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled)
+public_ipv4=$(claude_watch_public_ip_observation_apply_success "$public_ipv4" 8.8.8.8 ipify 100 50 7)
+assert_equals 'BASELINE' "$(claude_watch_public_ip_observation_field "$public_ipv4" 2)" 'first public IPv4 is baseline'
+public_ipv4=$(claude_watch_public_ip_observation_apply_success "$public_ipv4" 1.1.1.1 ipify 120 50 7)
+assert_equals 'CHANGED' "$(claude_watch_public_ip_observation_field "$public_ipv4" 2)" 'public IPv4 change detected'
+public_ipv4=$(claude_watch_public_ip_observation_apply_candidates "$public_ipv4" $'ipify|1.1.1.1\nother|8.8.8.8' phase-08 140 50 7)
+assert_equals 'INCONSISTENT' "$(claude_watch_public_ip_observation_field "$public_ipv4" 2)" 'endpoint disagreement is not a change'
+routing_verified_observation=$(claude_watch_network_observation_create routing VERIFIED fixture route-correlated 100 50 7)
+enforced_protection_observation=$(claude_watch_network_observation_create protection ENFORCED fixture adapter-verified 100 50 7)
+assert_fails 'unavailable enforcement blocks public-IP probes' claude_watch_public_ip_probe_allowed "$vpn_verified_observation" "$routing_verified_observation" "$protection_observation" 120 7
+assert_equals 'true' "$(claude_watch_public_ip_probe_allowed "$vpn_verified_observation" "$routing_verified_observation" "$enforced_protection_observation" 120 7 && printf true || printf false)" 'verified routing and enforcement permit public-IP probes'
+
 policy_nonce='0123456789abcdef0123456789abcdef'
 prepared_policy=$(claude_watch_enforcement_policy_prepare 12 "$policy_nonce" VERIFIED utun3 VERIFIED VERIFIED VERIFIED tcp-udp none 7 7)
 assert_equals "prepared|12|$policy_nonce|utun3|ipv4-ipv6|tcp-udp|7" "$prepared_policy" 'complete enforcement policy is serialized deterministically'

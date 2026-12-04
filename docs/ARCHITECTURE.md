@@ -22,7 +22,7 @@ The two entry points own platform command invocation, terminal input, time-zone 
 4. If a confirmed target is present while the current policy is unsafe, run the bounded, revalidated termination sequence.
 5. Render status and wait up to two seconds for a key.
 
-This flow is polling-based. It has no event-driven network invalidation, firewall enforcement, public-IP probe, telemetry, persistent state, or background service. Phase 05 adds a short-lived macOS diagnostic worker only after route verification; it has a bounded overall budget, single-flight state, cancellation on exit, and result-generation/routing revalidation.
+This flow is polling-based. It has no event-driven network invalidation, firewall enforcement, telemetry, persistent state, or background service. Phase 05 adds a short-lived macOS diagnostic worker only after route verification; it has a bounded overall budget, single-flight state, cancellation on exit, and result-generation/routing revalidation. Phase 08 adds pure in-memory public-IP observation state but starts no public-IP worker while enforcement is unavailable.
 
 ## Network-state contract (Phase 03)
 
@@ -33,6 +33,10 @@ Each observation has seven fields: `kind`, `status`, `source`, `reason-code`, mo
 - `CANDIDATE` is a positive profile/interface/adapter signal but is never authorization. Phase 04 emits `VERIFIED` only for route/interface/address-correlated evidence.
 - `ABSENT` means every attempted source completed and produced no candidate. `ERROR` means required evidence failed; `UNKNOWN` means it was ambiguous, inaccessible, or insufficient. An invalid, expired, future-dated, or generation-mismatched record reduces to `STALE`.
 - `routing` is implemented in Phase 04. On macOS, Phase 05 owns `internet`, `dns`, and `quality`; they start `UNKNOWN`, remain separate from VPN state, and become fresh only from route-gated evidence. `UNAVAILABLE` means the project has no validated native enforcement adapter for the platform; it cannot be confused with `ENFORCED` or route evidence.
+
+## Public-IP observation contract (Phase 08)
+
+IPv4 and IPv6 use distinct records with current/previous successful values, monotonic time, freshness, source, generation, and reason. `BASELINE` is the first valid value; `CHANGED` requires a later comparable valid value; equal results are `CURRENT`. Invalid, mismatched-family, malformed, local, reserved, multicast, documentation, or non-global values are rejected. Endpoint disagreement is `INCONSISTENT`, not a change, and stale/failing state never presents cached data as current. Probe dispatch requires fresh `VERIFIED` VPN and routing observations and native-adapter `ENFORCED` protection for the same generation. The present `UNAVAILABLE` adapter fails this gate, so no DNS or endpoint traffic is started.
 
 ## Connectivity diagnostics (Phase 05)
 

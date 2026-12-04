@@ -49,6 +49,10 @@ Its checks and limitations are documented in
 used as evidence that an entitlement, installed extension, or traffic policy
 exists.
 
+## Phase 08 boundary
+
+`CLAUDE_WATCH_PUBLIC_IP_MONITORING` defaults to `disabled`. Enabling it only reports the capability gate; it cannot cause a request while `protection` is `UNAVAILABLE`. IPv4/IPv6 endpoint lists accept one to three safe HTTPS host URLs and default to `https://api.ipify.org` and `https://api6.ipify.org`. Do not add a direct `curl`, `Invoke-WebRequest`, proxy bypass, redirect follow, DNS bypass, or route-only exception before a native adapter can truthfully report `ENFORCED`.
+
 ## Official references
 
 - [Apple: change date and time on Mac](https://support.apple.com/guide/mac-help/change-the-date-and-time-mchlp2996/mac) — user-facing time-zone behavior; privileged command behavior still needs platform testing.
@@ -59,6 +63,8 @@ exists.
 - [GNU Bash `SECONDS`](https://www.gnu.org/software/bash/manual/html_node/Bash-Variables.html) — Bash 3.2 fallback timing is system-clock-derived; a backwards observation is rejected as stale. macOS prefers the locally available `Time::HiRes` monotonic clock when present.
 - [Microsoft `Stopwatch`](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.stopwatch.gettimestamp) — Windows uses elapsed stopwatch time for observation freshness and terminal refresh deadlines rather than `Get-Date` wall-clock deadlines.
 - [Microsoft `Stop-Job`](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/stop-job?view=powershell-5.1) and [Remove-Job](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/remove-job?view=powershell-5.1) — future Windows diagnostic workers must be stopped and removed. Phase 03 starts no jobs; its scheduler is only a tested state contract.
+- [ipify API](https://www.ipify.org/) — default text endpoints; `api6.ipify.org` fails when IPv6 is unavailable. No active request is made in this phase.
+- [IANA IPv4 registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) and [IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) — Phase 08 rejects local, documentation, multicast, reserved, and non-global address classes.
 - [Apple Network Extension entitlement](https://developer.apple.com/documentation/BundleResources/Entitlements/com.apple.developer.networking.networkextension), [TN3134 deployment guidance](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment), and [`NEFilterFlow`](https://developer.apple.com/documentation/networkextension/nefilterflow) — a macOS content filter is a system extension from macOS 10.15 and needs product-owned entitlement, signing/provisioning, and deployment validation.
 - [Microsoft WFP overview](https://learn.microsoft.com/en-us/windows/win32/fwp/windows-filtering-platform-start-page), [per-layer conditions](https://learn.microsoft.com/en-us/windows/win32/fwp/filtering-conditions-available-at-each-filtering-layer), [ALE stateful filtering](https://learn.microsoft.com/en-us/windows/win32/fwp/ale-stateful-filtering), and [transactions](https://learn.microsoft.com/en-us/windows/win32/fwp/transaction-management) — WFP is the only Windows candidate, not a claim that the required policy has been implemented or validated.
 - [Git: git-merge-base](https://git-scm.com/docs/git-merge-base) — fork/upstream ancestry comparison.

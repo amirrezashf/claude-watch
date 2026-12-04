@@ -13,6 +13,7 @@ Claude Watch is a local, interactive helper. Its current mitigation is process t
 - Windows accepts only the exact root `Claude.exe` under a registered `Claude_pzs8sxrjxfjjc` AppX/MSIX install location, with readable path and creation metadata. Its helpers and other distributions are fail-closed. A Windows identity mismatch after the close request skips force termination; the remaining process is reported rather than guessed at.
 - Profiles and adapter/interface names are only `CANDIDATE` evidence. Phase 04 can emit `VERIFIED` only after operational-address and route/interface correlation, with independent IPv4 and IPv6 policy coverage. Multiple candidates, metric ties, physical fallback, stale, malformed, inaccessible, or incomplete evidence fail closed for the existing process-stop action. This is not network enforcement.
 - Route verification does not validate or block the VPN endpoint transport path, internet reachability, DNS, public IP, application traffic path, more-specific route exceptions, or leaks. `internet`, `dns`, `protection`, and `quality` remain deferred. The status display must not be interpreted as protection, leak prevention, or a kill switch.
+- Phase 08 may hold a public address in memory while the monitor runs. It does not persist or log that address. No endpoint traffic is currently sent because the required independent enforcement adapter is unavailable. A public IP value, including an observed change, does not prove application routing, authorize traffic, detect a leak, or trigger termination.
 - Time-zone state is not a security signal and changing it is privileged system state. A failed or cancelled change can leave the monitor in a blocked state but does not protect network traffic.
 - The Finder launcher can clone and pull repository content before execution. It has no trusted revision or signature verification. Phase 12 owns its hardening. Do not execute its update or managed-clone paths for tests.
 - Phase 06 is an architecture decision, not a kill switch. The only documented
@@ -41,6 +42,10 @@ and passed the traffic matrix in ADR-006. It must retain restrictive coverage
 for stale generation, tunnel loss/replacement, partial installation, crashes,
 and existing flows. Until that validation exists, there is no recovery or
 rollback command because there is no project-owned policy to remove.
+
+## Public-IP endpoint boundary (Phase 08)
+
+The shipped defaults are ipify text endpoints, `api.ipify.org` for IPv4 and `api6.ipify.org` for IPv6. They would inherently observe a connecting source address; credentials, user/device IDs, application content, and telemetry are not sent. Configuration accepts only a bounded list of HTTPS host URLs and rejects local hosts and unsafe schemes. Any future active worker must retain certificate validation, explicit address-family selection, no redirects, bounded responses, proxy-policy compliance, 429/`Retry-After` backoff, and the enforcement gate.
 
 ## Reporting a vulnerability
 

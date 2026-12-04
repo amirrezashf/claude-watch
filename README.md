@@ -54,6 +54,12 @@ Phase 05 adds a macOS-only, bounded, single-flight connectivity worker. It start
 
 Diagnostics report `INTERNET_UNAVAILABLE` only after at least two IP/TCP and two system-DNS failures. DNS-only, TLS, proxy, endpoint-specific, partial, and ambiguous failures remain distinct and never change the existing route/process policy. A successful diagnostic does not prove protection, DNS-leak absence, public IP, application traffic routing, or a kill switch. Details are in [Architecture](docs/ARCHITECTURE.md).
 
+### Public IP monitoring (Phase 08)
+
+Phase 08 adds separate in-memory IPv4/IPv6 observation state: current and previous successful address, monotonic success time, freshness, source, network generation, and `BASELINE`, `CURRENT`, `CHANGED`, `STALE`, `INCONSISTENT`, `ERROR`, `DISABLED`, or `UNAVAILABLE` status. The first value is not a change; conflicting endpoints are not reported as a change; cached data is labelled not-current. Public IP state never authorizes traffic, changes the process policy, proves VPN/application routing or a leak, or terminates a process.
+
+Active probing defaults to `CLAUDE_WATCH_PUBLIC_IP_MONITORING=disabled` and remains unavailable even when enabled, because this project has no validated native enforcement adapter. No DNS or HTTP probe is started. A future probe requires fresh verified VPN and routing observations plus a real `ENFORCED` adapter result; route inspection alone is insufficient. The configuration surface is `CLAUDE_WATCH_PUBLIC_IP_INTERVAL_MS` (minimum 30000; default 300000), `CLAUDE_WATCH_PUBLIC_IP_TIMEOUT_MS` (default 3000), `CLAUDE_WATCH_PUBLIC_IP_RETRY_LIMIT` (0–3; default 1), and one-to-three safe HTTPS URLs in each of `CLAUDE_WATCH_PUBLIC_IPV4_ENDPOINTS` and `CLAUDE_WATCH_PUBLIC_IPV6_ENDPOINTS`. Defaults are ipify text endpoints `https://api.ipify.org` and `https://api6.ipify.org`; no address is persisted or logged.
+
 ## Requirements and support status
 
 Intended compatibility is macOS with the included Bash 3.2 and Windows 10/11 with Windows PowerShell 5.1. The monitor also needs the platform commands it invokes (`ps`, `scutil`, `netstat`, `systemsetup`, `codesign`, and `/usr/libexec/PlistBuddy` on macOS; supported networking cmdlets and CIM on Windows). Time-zone changes can request administrator credentials/UAC.

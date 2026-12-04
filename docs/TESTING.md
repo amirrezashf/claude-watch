@@ -10,7 +10,7 @@ All tests must be deterministic and non-destructive. They must not start the int
 | --- | --- | --- | --- |
 | macOS | `bash -n ./lib/claude-watch-core.sh` | Bash syntax | PASS locally |
 | macOS | `bash -n ./claude-watch.sh` | Bash entry-point syntax | PASS locally |
-| macOS | `bash ./tests/bash/test-core.sh` | Fixture parsing, identity selection, mocked termination, freshness/generation guards, route-interface correlation, Phase 05 healthy/DNS-only/outage/TLS/proxy/partial classifications, explicit Phase 07 enforcement-unavailable state, and fail-closed policy serialization/lifecycle transitions | PASS locally (Phase 07) |
+| macOS | `bash ./tests/bash/test-core.sh` | Fixture parsing, identity selection, mocked termination, freshness/generation guards, routing, Phase 05 classifications, Phase 07 enforcement availability, and Phase 08 public-IP validation/state/gate fixtures | PASS locally (Phase 08) |
 | macOS | `bash ./tests/bash/test-enforcement-readiness.sh` | Read-only Phase 07 prerequisite preflight and its conservative blocked result | PASS locally (Phase 07) |
 | macOS | `bash ./claude-watch.sh --self-test` | Deterministic time-zone, verified-routing policy/scheduler, and enforcement-unavailable logic | PASS locally (Phase 07) |
 | Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1` | AppX identity, route/interface/metric fixtures, IPv6-incomplete fail-closed behavior, stale/generation/scheduler transitions, provider failures, mocked graceful/forced termination | NOT RUN — explicitly excluded by the current project scope |
@@ -29,7 +29,7 @@ The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evide
 - `tests/fixtures/windows/fixtures.psd1` supplies AppX package, process, VPN, and adapter data.
 - `tests/windows/ClaudeWatch.Tests.ps1` injects package/process providers that return fixtures or throw controlled errors; graceful termination, forced termination, and sleep use in-memory mocks.
 - Phase 04 fixture tests use injected numeric times and local command/provider mocks. They cover candidate versus verified semantics, IPv4 default and OpenVPN split-default handling, required IPv6 coverage, physical fallback, multiple-tunnel ambiguity, explicit selection, stale/generation behavior, malformed/provider failure behavior, timeout, cancellation, and duplicate diagnostic scheduling. No test starts a worker, changes a network setting, or performs an internet/DNS/public-IP probe.
-- Phase 05 classifier fixtures do not contact public endpoints. Authorized real-network validation was not run: starting the interactive monitor would inspect the current route/VPN and may terminate real Claude processes. ShellCheck and Windows PowerShell were unavailable on the local host; Windows execution also remains outside the project scope.
+- Phase 05 classifier fixtures do not contact public endpoints. Phase 08 state/gate helpers are deterministic and must not resolve DNS, call HTTP, follow redirects, alter networking, or capture packets. Active validation remains blocked by the missing enforcement adapter; Windows execution remains outside the project scope.
 - Phase 07 fixture coverage verifies only that unavailable enforcement is
   represented explicitly and cannot be mistaken for route verification. It
   does not mock or claim a native adapter, packet blocking, existing-flow

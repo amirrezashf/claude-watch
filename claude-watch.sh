@@ -15,6 +15,12 @@ NETWORK_DIAGNOSTIC_INTERVAL_MS=${CLAUDE_WATCH_DIAGNOSTIC_INTERVAL_MS:-30000}
 NETWORK_DIAGNOSTIC_TIMEOUT_MS=${CLAUDE_WATCH_DIAGNOSTIC_TIMEOUT_MS:-5000}
 NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS=${CLAUDE_WATCH_DIAGNOSTIC_PROBE_TIMEOUT_MS:-1000}
 HTTPS_PROBES=${CLAUDE_WATCH_HTTPS_PROBES:-'clients3.google.com|/generate_204|204,www.cloudflare.com|/cdn-cgi/trace|200'}
+PUBLIC_IP_MONITORING=${CLAUDE_WATCH_PUBLIC_IP_MONITORING:-disabled}
+PUBLIC_IP_INTERVAL_MS=${CLAUDE_WATCH_PUBLIC_IP_INTERVAL_MS:-300000}
+PUBLIC_IP_TIMEOUT_MS=${CLAUDE_WATCH_PUBLIC_IP_TIMEOUT_MS:-3000}
+PUBLIC_IP_RETRY_LIMIT=${CLAUDE_WATCH_PUBLIC_IP_RETRY_LIMIT:-1}
+PUBLIC_IPV4_ENDPOINTS=${CLAUDE_WATCH_PUBLIC_IPV4_ENDPOINTS:-'https://api.ipify.org'}
+PUBLIC_IPV6_ENDPOINTS=${CLAUDE_WATCH_PUBLIC_IPV6_ENDPOINTS:-'https://api6.ipify.org'}
 VPN_INTERFACE=${CLAUDE_WATCH_VPN_INTERFACE:-}
 IPV6_POLICY=${CLAUDE_WATCH_IPV6_POLICY:-required}
 ROUTE_DESTINATIONS_IPV4=${CLAUDE_WATCH_ROUTE_DESTINATIONS_IPV4:-'1.1.1.1,8.8.8.8'}
@@ -66,6 +72,12 @@ claude_watch_validate_configuration() {
     claude_watch_network_nonnegative_integer "$NETWORK_DIAGNOSTIC_TIMEOUT_MS" && (( NETWORK_DIAGNOSTIC_TIMEOUT_MS > 0 )) || return 1
     claude_watch_network_nonnegative_integer "$NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS" && (( NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS > 0 && NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS <= NETWORK_DIAGNOSTIC_TIMEOUT_MS )) || return 1
     [[ "$HTTPS_PROBES" =~ ^[A-Za-z0-9.,\|/_~?=%-]+$ ]] || return 1
+    [[ "$PUBLIC_IP_MONITORING" == disabled || "$PUBLIC_IP_MONITORING" == enabled ]] || return 1
+    claude_watch_network_nonnegative_integer "$PUBLIC_IP_INTERVAL_MS" && (( PUBLIC_IP_INTERVAL_MS >= 30000 )) || return 1
+    claude_watch_network_nonnegative_integer "$PUBLIC_IP_TIMEOUT_MS" && (( PUBLIC_IP_TIMEOUT_MS > 0 && PUBLIC_IP_TIMEOUT_MS <= PUBLIC_IP_INTERVAL_MS )) || return 1
+    claude_watch_network_nonnegative_integer "$PUBLIC_IP_RETRY_LIMIT" && (( PUBLIC_IP_RETRY_LIMIT <= 3 )) || return 1
+    claude_watch_public_ip_endpoint_list_is_valid "$PUBLIC_IPV4_ENDPOINTS" || return 1
+    claude_watch_public_ip_endpoint_list_is_valid "$PUBLIC_IPV6_ENDPOINTS" || return 1
     [[ "$IPV6_POLICY" == required || "$IPV6_POLICY" == disabled ]] || return 1
 }
 
@@ -587,6 +599,10 @@ claude_watch_collect_network_state() {
     CLAUDE_WATCH_QUALITY_OBSERVATION=$(claude_watch_network_observation_create quality UNKNOWN phase-05 diagnostic-pending "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1
 }
 
+claude_watch_initialize_public_ip_observations() { CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION=$(claude_watch_public_ip_observation_create ipv4 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled) || return 1; CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION=$(claude_watch_public_ip_observation_create ipv6 DISABLED '' '' 0 0 phase-08 0 monitoring-disabled); }
+claude_watch_refresh_public_ip_availability() { local now="$1" generation="$2" status reason; if [[ "$PUBLIC_IP_MONITORING" == disabled ]]; then status=DISABLED; reason=monitoring-disabled; elif claude_watch_public_ip_probe_allowed "$CLAUDE_WATCH_VPN_OBSERVATION" "$CLAUDE_WATCH_ROUTING_OBSERVATION" "$CLAUDE_WATCH_PROTECTION_OBSERVATION" "$now" "$generation"; then status=UNAVAILABLE; reason=public-ip-worker-unavailable; else status=UNAVAILABLE; reason=enforcement-or-route-unverified; fi; CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION=$(claude_watch_public_ip_observation_mark_unavailable "$CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION" "$status" "$reason" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation") || return 1; CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION=$(claude_watch_public_ip_observation_mark_unavailable "$CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION" "$status" "$reason" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation"); }
+claude_watch_render_public_ip_observation() { local label="$1" record="$2" now="$3" generation="$4" status current previous observed reason; status=$(claude_watch_public_ip_observation_status "$record" "$now" "$generation"); current=$(claude_watch_public_ip_observation_field "$record" 3); previous=$(claude_watch_public_ip_observation_field "$record" 4); observed=$(claude_watch_public_ip_observation_field "$record" 5); reason=$(claude_watch_public_ip_observation_field "$record" 9); if [[ "$status" == BASELINE || "$status" == CURRENT || "$status" == CHANGED ]]; then printf '%s: %s (last-success=%sms; %s)' "$label" "$current" "$observed" "$status"; [[ "$status" != CHANGED || -z "$previous" ]] || printf '; previous=%s' "$previous"; elif [[ -n "$current" ]]; then printf '%s: last-known=%s (not current; last-success=%sms; %s)' "$label" "$current" "$observed" "$status"; else printf '%s: unavailable (%s)' "$label" "$reason"; fi; }
+
 claude_watch_set_connectivity_unknown() {
     local now="$1" generation="$2" reason="$3"
     CLAUDE_WATCH_INTERNET_OBSERVATION=$(claude_watch_network_observation_create internet UNKNOWN phase-05 "$reason" "$now" "$NETWORK_OBSERVATION_FRESH_MS" "$generation")
@@ -828,7 +844,7 @@ if [[ "${CLAUDE_WATCH_LIBRARY:-false}" == true ]]; then
 fi
 
 if ! claude_watch_validate_configuration; then
-    printf 'Invalid Claude Watch timing configuration. Values must be positive integers.\n' >&2
+    printf 'Invalid Claude Watch configuration. Check timing, public-IP, endpoint, and IPv6-policy values.\n' >&2
     exit 2
 fi
 claude_watch_initialize_clock
@@ -860,6 +876,7 @@ CLAUDE_WATCH_DIAGNOSTIC_PID=''
 CLAUDE_WATCH_DIAGNOSTIC_DIR=''
 CLAUDE_WATCH_DIAGNOSTIC_STARTED_AT=0
 CLAUDE_WATCH_NETWORK_FINGERPRINT=''
+claude_watch_initialize_public_ip_observations || exit 2
 
 while true; do
     printf '\033[H'
@@ -892,6 +909,7 @@ while true; do
     fi
     claude_watch_poll_connectivity_worker "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"
     claude_watch_start_connectivity_worker "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"
+    claude_watch_refresh_public_ip_availability "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION" || true
     network_policy=$(claude_watch_network_policy_evaluate "$CLAUDE_WATCH_VPN_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     vpn_effective_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_VPN_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     if claude_watch_network_is_positive_vpn "$CLAUDE_WATCH_VPN_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"; then
@@ -1045,6 +1063,9 @@ while true; do
     protection_status=$(claude_watch_network_effective_status "$CLAUDE_WATCH_PROTECTION_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     protection_reason=$(claude_watch_network_observation_field "$CLAUDE_WATCH_PROTECTION_OBSERVATION" 4)
     printf '\033[2K%b\n' "${RED}${BOLD}NETWORK ENFORCEMENT: ${protection_status} (${protection_reason}). No application-level kill switch is active.${RESET}"
+    public_ipv4=$(claude_watch_render_public_ip_observation IPv4 "$CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
+    public_ipv6=$(claude_watch_render_public_ip_observation IPv6 "$CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
+    printf '\033[2K%b\n' "${YELLOW}${BOLD}PUBLIC IP MONITORING: ${PUBLIC_IP_MONITORING}; ${public_ipv4}; ${public_ipv6}. Public IP never authorizes traffic or proves routing.${RESET}"
 
     if [[ "$timezone_enforcement" == false ]]; then
         printf '\033[2K%b\n' "${YELLOW}${BOLD}TIME ZONE: ${timezone:-Unknown} — protection skipped for this session${RESET}"
