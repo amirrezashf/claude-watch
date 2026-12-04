@@ -122,7 +122,41 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1
 
 ### Finder launcher
 
-`Claude Watch.command` starts the Bash entry point from Finder. Its current implementation can clone or fast-forward pull Git content before running the monitor. It skips pulling when the selected repository is dirty, but it does not pin a trusted revision or verify release signatures. Do not treat it as a trusted updater. Launcher trust, update, and managed-clone hardening are deferred to Phase 12.
+`Claude Watch.command` starts the Bash entry point from Finder only when it is
+inside a non-symlink, user-owned, non-group/world-writable checkout of the
+canonical `https://github.com/amirrezashf/claude-watch.git` remote on `main`.
+It rejects detached HEADs, a different or ambiguous origin, untracked entry
+points, unsafe file permissions, and symlinked launcher paths. Normal launch is
+offline: it never clones, pulls, deletes, replaces, chmods, changes remotes, or
+elevates privileges. Local modifications are preserved and shown as a warning.
+
+An update is a separate, explicit operation and never starts the monitor:
+
+```bash
+./Claude\ Watch.command --update <trusted-full-40-character-commit-sha>
+```
+
+The update needs a clean checkout on `main`; it fetches only `origin/main`,
+requires that its exact resulting commit equal the supplied full SHA, accepts
+only a fast-forward, takes a repository-local update lock, and records the
+previous commit at `refs/claude-watch/last-known-good`. It does not silently
+change the remote or execute the downloaded revision. HTTPS, a Git remote, and
+a commit SHA alone do not authenticate code. Supply the SHA only after checking
+it against a trusted, signed release or independently verified provenance; this
+repository currently publishes neither, so the launcher deliberately offers no
+automatic update path.
+
+If an explicit update must be inspected or recovered, leave the original
+checkout untouched and create a separate review worktree from the saved ref:
+
+```bash
+git worktree add ../claude-watch-recovery refs/claude-watch/last-known-good
+```
+
+Do not use the Finder launcher from a standalone copied `.command` file. Clone
+the canonical repository first. The launcher has no automatic rollback because
+moving a Git branch backward would be a destructive operation; recovery is an
+operator decision after reviewing the separate worktree.
 
 ## Development
 

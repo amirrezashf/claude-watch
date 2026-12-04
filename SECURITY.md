@@ -18,7 +18,15 @@ Claude Watch is a local, interactive helper. Its current mitigation is process t
 - Phase 10 event delivery is an early invalidation hint, not a trusted-network signal, authorization, or enforcement mechanism. A missed, delayed, duplicate, or unavailable notification cannot grant permission: the monitor advances generation and uses bounded reconciliation. It still cannot prevent traffic in the interval before its process-stop path runs, during a monitor gap, or during host sleep. Raw event payloads, SSIDs/BSSIDs, local addresses, gateway/resolver values, and interface labels are not persisted or rendered.
 - Phase 11 ships no active ICMP measurement. An opt-in setting cannot dispatch a probe without a fresh verified route/VPN observation and a real `ENFORCED` adapter; the present adapter is `UNAVAILABLE`. A future destination receives source-address and timing metadata inherent in ICMP. Packet loss must never include local command errors/cancellations, and quality may never terminate a process, prove a VPN, weaken protection, or bypass a proxy/VPN.
 - Time-zone state is not a security signal and changing it is privileged system state. A failed or cancelled change can leave the monitor in a blocked state but does not protect network traffic.
-- The Finder launcher can clone and pull repository content before execution. It has no trusted revision or signature verification. Phase 12 owns its hardening. Do not execute its update or managed-clone paths for tests.
+- The Finder launcher accepts only the user-owned, non-symlinked canonical fork
+  on `main`, checks the tracked entry point and restrictive permissions, and is
+  offline during normal execution. It never clones, pulls, deletes paths,
+  changes a remote, chmods code, elevates, or executes a newly fetched revision.
+  Its separate `--update <full-sha>` mode requires a clean fast-forward from the
+  exact canonical `origin/main` revision and exits before execution. The SHA is
+  an operator-selected integrity value, not code-authentication evidence: this
+  repository has no signed release, verified commit-signature policy, or artifact
+  attestation yet. Do not use updater behavior as a provenance or release claim.
 - Phase 06 is an architecture decision, not a kill switch. The only documented
   macOS app-flow candidate requires this product's Network Extension
   entitlement, signed deployment, user approval, and traffic-level validation;

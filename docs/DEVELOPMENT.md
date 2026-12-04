@@ -10,8 +10,10 @@ The local Phase 02 host is macOS 27.2.1, arm64, and `/bin/bash` 3.2.57. Its `/Ap
 
 ```bash
 bash -n ./lib/claude-watch-core.sh
+bash -n ./lib/claude-watch-launcher.sh
 bash -n ./claude-watch.sh
 bash ./tests/bash/test-core.sh
+bash ./tests/bash/test-launcher.sh
 bash ./claude-watch.sh --self-test
 ```
 
@@ -25,6 +27,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest
 ```
 
 Do not run the monitor, Finder launcher, or an elevated time-zone command as a development check. Fixture tests replace process enumeration, VPN checks, termination, and retry sleeps; they must remain non-destructive.
+
+## Phase 12 launcher boundary
+
+The Finder launcher is a macOS-only wrapper. Normal launch is offline and may
+only execute the canonical, user-owned checkout beside the launcher; it does not
+discover alternative directories or repair permissions. Its explicit update
+mode is intentionally excluded from tests because even a fast-forward mutates a
+real checkout. See the [installation guidance](../README.md#finder-launcher),
+[Phase 12 record](PHASE_12_INTEGRATION_AND_RELEASE.md), and
+[release-candidate record](RELEASE_CANDIDATE.md) before validating it in a
+disposable clone.
 
 ## Phase 10 boundary
 

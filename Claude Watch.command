@@ -11,9 +11,9 @@
 #
 # Purpose:
 # - Double-click launcher for Claude Watch on macOS.
-# - Works when committed directly inside a claude-watch repository.
-# - Safely updates the local repository with fast-forward-only Git pulls.
-# - Falls back to a managed clone when the launcher is used standalone.
+# - Runs only the checked-out canonical fork next to this launcher.
+# - Never downloads, deletes, replaces, chmods, or updates code during launch.
+# - Performs an explicitly requested, pinned fast-forward update, then exits.
 #
 # License:
 # This launcher is intended to be distributed alongside the upstream
@@ -22,12 +22,14 @@
 
 set -u
 
-PROJECT_REPO_URL="https://github.com/amirrezashf/claude-watch.git"
-MANAGED_ROOT="$HOME/Library/Application Support/Claude Watch"
-MANAGED_REPO="$MANAGED_ROOT/repository"
-
 # Resolve the directory containing this launcher, including paths with spaces.
+# A symlink can change both repository identity and the code that is executed.
+[ ! -L "$0" ] || {
+    printf 'Error: the launcher must not be invoked through a symlink.\n' >&2
+    exit 1
+}
 LAUNCHER_DIR="$(cd -- "$(dirname -- "$0")" >/dev/null 2>&1 && pwd -P)"
+. "$LAUNCHER_DIR/lib/claude-watch-launcher.sh"
 
 # ---------- Terminal presentation ----------
 
@@ -49,7 +51,7 @@ else
     CYAN=""
 fi
 
-clear
+[ -t 1 ] && clear
 
 printf "%s%sClaude Watch%s\n" "$BOLD" "$CYAN" "$RESET"
 printf "%smacOS launcher by Amirreza Shayesteh Far%s\n" "$DIM" "$RESET"
@@ -90,96 +92,36 @@ command -v git >/dev/null 2>&1 || die \
 Install Apple's Command Line Tools first:
 xcode-select --install"
 
-# ---------- Repository discovery ----------
-
-REPO_DIR=""
-
-# Preferred mode:
-# The launcher is committed inside the repository next to claude-watch.sh.
-if [ -f "$LAUNCHER_DIR/claude-watch.sh" ] && [ -d "$LAUNCHER_DIR/.git" ]; then
-    REPO_DIR="$LAUNCHER_DIR"
-    info "Using the repository containing this launcher."
-
-# Convenience fallback:
-# Common manual clone location used by many users.
-elif [ -f "$HOME/claude-watch/claude-watch.sh" ] && [ -d "$HOME/claude-watch/.git" ]; then
-    REPO_DIR="$HOME/claude-watch"
-    info "Using existing repository at ~/claude-watch."
-
-# Standalone mode:
-# Keep a managed clone in Application Support.
-else
-    mkdir -p "$MANAGED_ROOT" || die \
-        "Could not create:
-$MANAGED_ROOT"
-
-    if [ ! -d "$MANAGED_REPO/.git" ]; then
-        info "No local Claude Watch repository was found."
-        info "Cloning the project repository..."
-
-        if [ -e "$MANAGED_REPO" ]; then
-            rm -rf "$MANAGED_REPO" || die \
-                "Could not remove an incomplete managed repository."
-        fi
-
-        if ! git clone --quiet --depth 1 "$PROJECT_REPO_URL" "$MANAGED_REPO"; then
-            die "Could not clone:
-$PROJECT_REPO_URL"
-        fi
-
-        ok "Repository cloned."
-    fi
-
-    REPO_DIR="$MANAGED_REPO"
-    info "Using managed repository in Application Support."
-fi
-
+REPO_DIR="$LAUNCHER_DIR"
 SCRIPT_PATH="$REPO_DIR/claude-watch.sh"
 
-[ -d "$REPO_DIR/.git" ] || die \
-    "Selected directory is not a Git repository:
-$REPO_DIR"
+usage() {
+    printf '%s\n' 'Usage: Claude Watch.command [--update <trusted-full-commit-sha> | --help | monitor arguments]'
+    printf '%s\n' 'Normal launch is offline and never changes the repository.'
+}
 
-[ -f "$SCRIPT_PATH" ] || die \
-    "claude-watch.sh was not found:
-$SCRIPT_PATH"
-
-# ---------- Repository validation ----------
-
-ORIGIN_URL="$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null || true)"
-
-if [ -n "$ORIGIN_URL" ]; then
-    printf "%sRepository:%s %s\n" "$DIM" "$RESET" "$ORIGIN_URL"
-else
-    warn "No Git origin remote is configured."
+if [ "${1:-}" = "--help" ]; then
+    usage
+    exit 0
 fi
 
-# ---------- Safe update ----------
-
-if [ -z "$ORIGIN_URL" ]; then
-    warn "Automatic update skipped because the repository has no origin remote."
-elif [ -n "$(git -C "$REPO_DIR" status --porcelain 2>/dev/null)" ]; then
-    warn "Local repository has uncommitted changes; automatic update skipped."
-else
-    CURRENT_BRANCH="$(git -C "$REPO_DIR" branch --show-current 2>/dev/null || true)"
-
-    if [ -z "$CURRENT_BRANCH" ]; then
-        warn "Repository is in detached HEAD state; automatic update skipped."
-    else
-        info "Checking for updates on branch '$CURRENT_BRANCH'..."
-
-        if git -C "$REPO_DIR" pull --quiet --ff-only origin "$CURRENT_BRANCH"; then
-            ok "Repository is up to date."
-        else
-            warn "Update failed. The existing local version will be used."
-        fi
-    fi
+if [ "${1:-}" = "--update" ]; then
+    [ "$#" -eq 2 ] || die 'Update requires exactly one trusted, full 40-character commit SHA.'
+    info 'Fetching the explicitly selected revision; the monitor will not be started.'
+    claude_watch_launcher_update "$REPO_DIR" "$2" || die \
+        'Update rejected. The repository must be clean, on canonical main, owned by you, and the fetched origin/main revision must exactly match the trusted SHA. The existing checkout was not replaced.'
+    ok 'Pinned fast-forward update completed. Review the revision, then launch again separately.'
+    exit 0
 fi
 
-# ---------- Script validation ----------
+claude_watch_launcher_validate_repository "$REPO_DIR" || die \
+    'Repository validation failed. Expected a non-symlink, user-owned, non-group/world-writable checkout of https://github.com/amirrezashf/claude-watch.git on branch main, with the tracked launcher and entry point.'
 
-chmod u+x "$SCRIPT_PATH" 2>/dev/null || die \
-    "Could not make claude-watch.sh executable."
+if ! claude_watch_launcher_repository_is_clean "$REPO_DIR"; then
+    warn 'Local changes are preserved. No update was attempted; this launcher will run the current local checkout.'
+fi
+
+info 'Using the validated repository containing this launcher.'
 
 REVISION="$(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
 
@@ -195,6 +137,6 @@ $REPO_DIR"
 info "Starting Claude Watch..."
 printf "\n"
 
-# Replace the launcher process with the original script so Ctrl-C and the
-# script's own exit behavior remain clean and predictable.
-exec "$SCRIPT_PATH"
+# Replace the launcher process with the original script so Ctrl-C, arguments,
+# and the script's own exit status remain clean and predictable.
+exec "$SCRIPT_PATH" "$@"

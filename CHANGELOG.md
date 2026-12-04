@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — Phase 12 (partial, release blocked)
+
+- Removed Finder-launcher automatic cloning, pulling, `rm -rf`, permission
+  rewriting, fallback repository discovery, and automatic execution after an
+  update. Normal launch now validates the canonical fork, `main`, user
+  ownership, restrictive permissions, tracked entry points, and symlink safety
+  without network access.
+- Added a separately invoked pinned fast-forward update that requires a clean
+  checkout, a full operator-supplied commit SHA equal to fetched `origin/main`,
+  an update lock, and a last-known-good Git ref; it exits before execution.
+- Added deterministic launcher contract tests and immutable pinning for the
+  GitHub Actions checkout action. There is still no signed release, provenance
+  attestation, package, notarization, Windows execution, or traffic-level
+  enforcement evidence. This change does not make a release ready.
+
 ## Unreleased — Phase 11 (partial, active measurement blocked)
 
 - Added cross-platform deterministic ICMP-quality models scoped by numeric destination, IP family, method, and network generation. They calculate median successful RTT, uninterrupted-success delay variation, packet loss, sample/error/cancellation counts, stability, and conservative GOOD/FAIR/POOR/UNKNOWN classification with hysteresis.

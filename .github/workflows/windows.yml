@@ -15,12 +15,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Validate portable Bash syntax and fixture tests
         run: |
           bash --version
           bash -n ./lib/claude-watch-core.sh
+          bash -n ./lib/claude-watch-launcher.sh
           bash -n ./claude-watch.sh
           bash ./tests/bash/test-core.sh
+          bash ./tests/bash/test-launcher.sh
           bash ./claude-watch.sh --self-test
