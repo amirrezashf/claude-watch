@@ -18,8 +18,9 @@ SHA or HTTPS authenticates source code.
 
 The Compatibility workflow already had least-privilege `contents: read`; its
 only third-party action is now pinned to the immutable reviewed
-`actions/checkout` v4.2.2 commit. No secrets, artifact upload, release upload,
-privileged component, firewall, network policy, or telemetry was added.
+`actions/checkout` v5 commit and disables persisted Git credentials. No secrets,
+artifact upload, release upload, privileged component, firewall, network policy,
+or telemetry was added.
 
 ## Feature traceability
 

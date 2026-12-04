@@ -61,4 +61,4 @@ No third-party test framework is a runtime dependency. Pester and PSScriptAnalyz
 
 ## CI
 
-The single `Compatibility` workflow has explicit `contents: read` permission and a five-minute job limit. Its `actions/checkout` dependency is pinned to the reviewed immutable v4.2.2 commit. It runs syntax, fixtures, and self-test on `ubuntu-latest`. Windows fixture tests remain in the repository but are intentionally not scheduled. The job is regression coverage only; it does not substitute for the recorded local macOS Bash 3.2 validation.
+The single `Compatibility` workflow has explicit `contents: read` permission and a five-minute job limit. Its `actions/checkout` dependency is pinned to the reviewed immutable v5 commit and does not persist the GitHub token in Git configuration. It runs syntax, fixtures, and self-test on `ubuntu-latest`. Windows fixture tests remain in the repository but are intentionally not scheduled. The job is regression coverage only; it does not substitute for the recorded local macOS Bash 3.2 validation.
