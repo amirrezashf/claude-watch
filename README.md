@@ -210,6 +210,7 @@ Windows validation. See [Testing](docs/TESTING.md),
 | Architecture and engineering conventions | [Architecture](docs/ARCHITECTURE.md), [Development](docs/DEVELOPMENT.md) |
 | Exact configuration defaults and constraints | [Configuration](docs/CONFIGURATION.md) |
 | Platform installation, update, recovery, and removal | [Installation](docs/INSTALLATION.md) |
+| Simple day-to-day operation and safe decisions | [Practical user guide](docs/USER_GUIDE.md) |
 | Tested platforms and evidence limits | [Compatibility](docs/COMPATIBILITY.md), [Testing](docs/TESTING.md) |
 | Operational diagnosis | [Troubleshooting](docs/TROUBLESHOOTING.md) |
 | Release gates and source-artifact rehearsal | [Release](docs/RELEASE.md), [Release candidate](docs/RELEASE_CANDIDATE.md) |
@@ -346,6 +347,7 @@ workflow سازگاری، syntax قابل‌حمل Bash، fixtureهای core/lau
 | معماری و قواعد مهندسی | [Architecture](docs/ARCHITECTURE.md)، [Development](docs/DEVELOPMENT.md) |
 | مقادیر پیکربندی و محدودیت‌ها | [Configuration](docs/CONFIGURATION.md) |
 | نصب، update، recovery و حذف | [Installation](docs/INSTALLATION.md) |
+| استفادهٔ روزمره و تصمیم‌های ایمن | [Practical user guide](docs/USER_GUIDE.md) |
 | سازگاری و شواهد تست | [Compatibility](docs/COMPATIBILITY.md)، [Testing](docs/TESTING.md) |
 | تشخیص عملیاتی | [Troubleshooting](docs/TROUBLESHOOTING.md) |
 | گیت‌های انتشار | [Release](docs/RELEASE.md)، [Release candidate](docs/RELEASE_CANDIDATE.md) |

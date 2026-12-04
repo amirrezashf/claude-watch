@@ -2,6 +2,10 @@
 
 ## Unreleased — Phase 14 (documentation and synchronization)
 
+- Added a practical bilingual user guide that explains the mental model,
+  safe daily use, status messages, explicit limits, configuration choices,
+  deterministic validation, recovery, and stop conditions without adding new
+  product behavior.
 - Consolidated the main README into one bilingual file and removed the
   duplicate standalone Persian README. Active guidance now keeps paired English
   and Persian sections in the same Markdown file; historical phase reports
