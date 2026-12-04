@@ -26,6 +26,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest
 
 Do not run the monitor, Finder launcher, or an elevated time-zone command as a development check. Fixture tests replace process enumeration, VPN checks, termination, and retry sleeps; they must remain non-destructive.
 
+## Phase 10 boundary
+
+Lifecycle events only invalidate observations. Keep event handlers small: they may enqueue a normalized reason but must not probe, alter routes/DNS/VPN, change firewall/enforcement policy, terminate a process, or decide that a network is trusted. The bounded refresh reconciliation remains required for lost events, startup after resume, and subscription failures. Preserve the generation check on every asynchronous diagnostic result and clean up every owned watcher/subscriber on exit. Do not persist or render SSIDs, BSSIDs, addresses, gateway/resolver values, or raw event payloads.
+
+The macOS observer at `native/macos/claude-watch-lifecycle-monitor.c` uses only
+`SystemConfiguration` and `CoreFoundation`; it is compiled into a `0700`
+temporary directory at monitor runtime and must emit only `network-event`.
+Keep it unprivileged and free of identifiers, probes, configuration writes, or
+network policy. Run its macOS-only non-destructive check separately:
+
+```bash
+bash ./tests/bash/test-phase10-lifecycle-monitor.sh
+```
+
 ## Phase 06 boundary
 
 Phase 06 adds no native helper, privilege request, firewall rule, route,

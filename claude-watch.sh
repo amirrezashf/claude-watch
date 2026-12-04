@@ -14,6 +14,9 @@ NETWORK_OBSERVATION_FRESH_MS=${CLAUDE_WATCH_OBSERVATION_FRESH_MS:-5000}
 NETWORK_DIAGNOSTIC_INTERVAL_MS=${CLAUDE_WATCH_DIAGNOSTIC_INTERVAL_MS:-30000}
 NETWORK_DIAGNOSTIC_TIMEOUT_MS=${CLAUDE_WATCH_DIAGNOSTIC_TIMEOUT_MS:-5000}
 NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS=${CLAUDE_WATCH_DIAGNOSTIC_PROBE_TIMEOUT_MS:-1000}
+NETWORK_RECONCILIATION_INTERVAL_MS=${CLAUDE_WATCH_NETWORK_RECONCILIATION_MS:-5000}
+NETWORK_EVENT_DEBOUNCE_MS=${CLAUDE_WATCH_NETWORK_EVENT_DEBOUNCE_MS:-250}
+MACOS_EVENT_MONITOR=${CLAUDE_WATCH_MACOS_EVENT_MONITOR:-auto}
 HTTPS_PROBES=${CLAUDE_WATCH_HTTPS_PROBES:-'clients3.google.com|/generate_204|204,www.cloudflare.com|/cdn-cgi/trace|200'}
 PUBLIC_IP_MONITORING=${CLAUDE_WATCH_PUBLIC_IP_MONITORING:-disabled}
 PUBLIC_IP_INTERVAL_MS=${CLAUDE_WATCH_PUBLIC_IP_INTERVAL_MS:-300000}
@@ -49,6 +52,7 @@ cleanup() {
         wait "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null || true
     fi
     claude_watch_cleanup_diagnostic_workspace
+    claude_watch_cleanup_lifecycle_monitor
     printf '\033[?25h\033[?1049l%bMonitor stopped.%b\n' "$CYAN" "$RESET"
     stty echo 2>/dev/null || true
     exit 0
@@ -71,6 +75,10 @@ claude_watch_validate_configuration() {
     claude_watch_network_nonnegative_integer "$NETWORK_DIAGNOSTIC_INTERVAL_MS" && (( NETWORK_DIAGNOSTIC_INTERVAL_MS > 0 )) || return 1
     claude_watch_network_nonnegative_integer "$NETWORK_DIAGNOSTIC_TIMEOUT_MS" && (( NETWORK_DIAGNOSTIC_TIMEOUT_MS > 0 )) || return 1
     claude_watch_network_nonnegative_integer "$NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS" && (( NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS > 0 && NETWORK_DIAGNOSTIC_PROBE_TIMEOUT_MS <= NETWORK_DIAGNOSTIC_TIMEOUT_MS )) || return 1
+    claude_watch_network_nonnegative_integer "$NETWORK_RECONCILIATION_INTERVAL_MS" && (( NETWORK_RECONCILIATION_INTERVAL_MS >= 1000 && NETWORK_RECONCILIATION_INTERVAL_MS <= 300000 )) || return 1
+    (( REFRESH_SECONDS * 1000 <= NETWORK_RECONCILIATION_INTERVAL_MS )) || return 1
+    claude_watch_network_nonnegative_integer "$NETWORK_EVENT_DEBOUNCE_MS" && (( NETWORK_EVENT_DEBOUNCE_MS <= NETWORK_RECONCILIATION_INTERVAL_MS )) || return 1
+    [[ "$MACOS_EVENT_MONITOR" == auto || "$MACOS_EVENT_MONITOR" == disabled ]] || return 1
     [[ "$HTTPS_PROBES" =~ ^[A-Za-z0-9.,\|/_~?=%-]+$ ]] || return 1
     [[ "$PUBLIC_IP_MONITORING" == disabled || "$PUBLIC_IP_MONITORING" == enabled ]] || return 1
     claude_watch_network_nonnegative_integer "$PUBLIC_IP_INTERVAL_MS" && (( PUBLIC_IP_INTERVAL_MS >= 30000 )) || return 1
@@ -97,6 +105,108 @@ claude_watch_initialize_clock() {
     else
         CLAUDE_WATCH_CLOCK_MODE=fallback
     fi
+}
+
+# The Phase 10 observer uses only documented SystemConfiguration Dynamic Store
+# callbacks.  It emits the generic token `network-event`; raw keys and values
+# never cross this process boundary.  If the optional local build cannot run,
+# reconciliation remains active and the failure is represented explicitly.
+claude_watch_cleanup_lifecycle_monitor() {
+    if [[ -n "${CLAUDE_WATCH_LIFECYCLE_MONITOR_PID:-}" ]] && kill -0 "$CLAUDE_WATCH_LIFECYCLE_MONITOR_PID" 2>/dev/null; then
+        kill -TERM "$CLAUDE_WATCH_LIFECYCLE_MONITOR_PID" 2>/dev/null || true
+        wait "$CLAUDE_WATCH_LIFECYCLE_MONITOR_PID" 2>/dev/null || true
+    fi
+    CLAUDE_WATCH_LIFECYCLE_MONITOR_PID=''
+    case "${CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR:-}" in
+        "${TMPDIR:-/tmp}"/claude-watch-lifecycle.*)
+            rm -f "$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/monitor" "$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/events" 2>/dev/null || true
+            rmdir "$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR" 2>/dev/null || true
+            ;;
+    esac
+    CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR=''
+}
+
+claude_watch_start_lifecycle_monitor() {
+    local monitor_source monitor_binary
+    [[ "$MACOS_EVENT_MONITOR" == auto ]] || return 0
+    [[ -z "${CLAUDE_WATCH_LIFECYCLE_MONITOR_PID:-}" ]] || return 0
+    command -v clang >/dev/null 2>&1 || return 1
+    monitor_source="$SCRIPT_DIR/native/macos/claude-watch-lifecycle-monitor.c"
+    [[ -r "$monitor_source" ]] || return 1
+    umask 077
+    CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR=$(mktemp -d "${TMPDIR:-/tmp}/claude-watch-lifecycle.XXXXXX") || return 1
+    monitor_binary="$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/monitor"
+    if ! clang -std=c11 -Wall -Wextra -Werror -framework SystemConfiguration -framework CoreFoundation \
+        "$monitor_source" -o "$monitor_binary" >/dev/null 2>&1; then
+        claude_watch_cleanup_lifecycle_monitor
+        return 1
+    fi
+    : > "$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/events"
+    "$monitor_binary" >> "$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/events" 2>/dev/null &
+    CLAUDE_WATCH_LIFECYCLE_MONITOR_PID=$!
+}
+
+claude_watch_poll_lifecycle_monitor() {
+    [[ "$MACOS_EVENT_MONITOR" == auto ]] || return 0
+    if [[ -z "${CLAUDE_WATCH_LIFECYCLE_MONITOR_PID:-}" ]]; then
+        if [[ "${CLAUDE_WATCH_LIFECYCLE_MONITOR_START_FAILED:-false}" == true && "${CLAUDE_WATCH_LIFECYCLE_MONITOR_FAILURE_REPORTED:-false}" != true ]]; then
+            CLAUDE_WATCH_LIFECYCLE_MONITOR_FAILURE_REPORTED=true
+            printf 'monitor-subscription-failed'
+        fi
+        return 0
+    fi
+    if ! kill -0 "$CLAUDE_WATCH_LIFECYCLE_MONITOR_PID" 2>/dev/null; then
+        wait "$CLAUDE_WATCH_LIFECYCLE_MONITOR_PID" 2>/dev/null || true
+        claude_watch_cleanup_lifecycle_monitor
+        if [[ "${CLAUDE_WATCH_LIFECYCLE_MONITOR_FAILURE_REPORTED:-false}" != true ]]; then
+            CLAUDE_WATCH_LIFECYCLE_MONITOR_FAILURE_REPORTED=true
+            printf 'monitor-subscription-failed'
+        fi
+        return 0
+    fi
+    CLAUDE_WATCH_LIFECYCLE_MONITOR_FAILURE_REPORTED=false
+    if [[ -s "$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/events" ]]; then
+        # The helper can write only the fixed token. Clearing a concurrent
+        # second token can at worst defer its hint to reconciliation; it cannot
+        # authorize traffic or preserve an obsolete observation.
+        : > "$CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR/events"
+        printf 'network-event'
+    fi
+}
+
+# Start the optional compiler-backed observer only after the synchronous
+# process-policy decision for this refresh. A missing compiler can therefore
+# never delay the restrictive path; the next refresh reports the failure and
+# reconciliation remains active.
+claude_watch_ensure_lifecycle_monitor() {
+    [[ "$MACOS_EVENT_MONITOR" == auto ]] || return 0
+    [[ -n "${CLAUDE_WATCH_LIFECYCLE_MONITOR_PID:-}" ]] && return 0
+    if claude_watch_start_lifecycle_monitor; then
+        CLAUDE_WATCH_LIFECYCLE_MONITOR_START_FAILED=false
+    else
+        CLAUDE_WATCH_LIFECYCLE_MONITOR_START_FAILED=true
+    fi
+}
+
+claude_watch_invalidate_network_evidence() {
+    local now="$1" generation="$2" reason="$3"
+    CLAUDE_WATCH_VPN_OBSERVATION=$(claude_watch_network_observation_create vpn UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_ROUTING_OBSERVATION=$(claude_watch_network_observation_create routing UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_INTERNET_OBSERVATION=$(claude_watch_network_observation_create internet UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_DNS_OBSERVATION=$(claude_watch_network_observation_create dns UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_QUALITY_OBSERVATION=$(claude_watch_network_observation_create quality UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_DNS_CONFIGURATION_OBSERVATION=$(claude_watch_network_observation_create dns UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_DNS_LEAK_OBSERVATION=$(claude_watch_network_observation_create dns UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_TRAFFIC_OBSERVATION=$(claude_watch_network_observation_create traffic UNKNOWN phase-10 "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION=$(claude_watch_public_ip_observation_mark_unavailable "$CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION" STALE "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION=$(claude_watch_public_ip_observation_mark_unavailable "$CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION" STALE "$reason" "$now" 0 "$generation") || return 1
+    CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE=$(claude_watch_diagnostic_schedule_cancel "$CLAUDE_WATCH_DIAGNOSTIC_SCHEDULE") || return 1
+    if [[ -n "${CLAUDE_WATCH_DIAGNOSTIC_PID:-}" ]] && kill -0 "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null; then
+        kill -TERM "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null || true
+        wait "$CLAUDE_WATCH_DIAGNOSTIC_PID" 2>/dev/null || true
+    fi
+    CLAUDE_WATCH_DIAGNOSTIC_PID=''
+    claude_watch_cleanup_diagnostic_workspace
 }
 
 if [[ "${CLAUDE_WATCH_LIBRARY:-false}" != true ]]; then
@@ -936,6 +1046,13 @@ CLAUDE_WATCH_DIAGNOSTIC_DIR=''
 CLAUDE_WATCH_DIAGNOSTIC_STARTED_AT=0
 CLAUDE_WATCH_NETWORK_FINGERPRINT=''
 CLAUDE_WATCH_DNS_CONFIGURATION_SUMMARY='0|0|0|0|0|0'
+CLAUDE_WATCH_LIFECYCLE_STATE=$(claude_watch_lifecycle_state_new)
+CLAUDE_WATCH_LIFECYCLE_MONITOR_PID=''
+CLAUDE_WATCH_LIFECYCLE_MONITOR_DIR=''
+CLAUDE_WATCH_LIFECYCLE_MONITOR_FAILURE_REPORTED=false
+CLAUDE_WATCH_LIFECYCLE_MONITOR_START_FAILED=false
+CLAUDE_WATCH_LAST_WALL_SECONDS=''
+CLAUDE_WATCH_LAST_RECONCILIATION_AT=0
 claude_watch_initialize_public_ip_observations || exit 2
 
 while true; do
@@ -957,16 +1074,37 @@ while true; do
     fi
 
     network_now=$(claude_watch_now_milliseconds)
+    lifecycle_reason=$(claude_watch_poll_lifecycle_monitor)
+    wall_now=$(date +%s 2>/dev/null || printf '')
+    if [[ "$wall_now" =~ ^[0-9]+$ && -n "$CLAUDE_WATCH_LAST_WALL_SECONDS" ]]; then
+        if (( wall_now < CLAUDE_WATCH_LAST_WALL_SECONDS )); then
+            lifecycle_reason=clock-change-detected
+        elif (( wall_now - CLAUDE_WATCH_LAST_WALL_SECONDS > REFRESH_SECONDS * 3 )); then
+            lifecycle_reason=resume-detected
+        fi
+    fi
+    [[ "$wall_now" =~ ^[0-9]+$ ]] && CLAUDE_WATCH_LAST_WALL_SECONDS=$wall_now
+    if [[ -n "$lifecycle_reason" ]]; then
+        CLAUDE_WATCH_LIFECYCLE_STATE=$(claude_watch_lifecycle_invalidate "$CLAUDE_WATCH_LIFECYCLE_STATE" "$lifecycle_reason" "$network_now" "$NETWORK_EVENT_DEBOUNCE_MS") || exit 2
+        CLAUDE_WATCH_NETWORK_GENERATION=$(claude_watch_lifecycle_generation "$CLAUDE_WATCH_LIFECYCLE_STATE") || exit 2
+        claude_watch_invalidate_network_evidence "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION" "$lifecycle_reason" || exit 2
+    fi
     if ! claude_watch_collect_network_state "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"; then
         CLAUDE_WATCH_VPN_OBSERVATION=$(claude_watch_network_observation_create vpn ERROR monitor observation-collection-failed \
             "$network_now" "$NETWORK_OBSERVATION_FRESH_MS" "$CLAUDE_WATCH_NETWORK_GENERATION")
     fi
     network_fingerprint="$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 2):$(claude_watch_network_observation_field "$CLAUDE_WATCH_VPN_OBSERVATION" 4):$(claude_watch_network_observation_field "$CLAUDE_WATCH_ROUTING_OBSERVATION" 2):$(claude_watch_network_observation_field "$CLAUDE_WATCH_ROUTING_OBSERVATION" 4):${CLAUDE_WATCH_VPN_INTERFACE_OBSERVED:-}:$CLAUDE_WATCH_DNS_CONFIGURATION_SUMMARY"
-    if [[ "$network_fingerprint" != "$CLAUDE_WATCH_NETWORK_FINGERPRINT" ]]; then
-        CLAUDE_WATCH_NETWORK_GENERATION=$((CLAUDE_WATCH_NETWORK_GENERATION + 1))
+    if [[ -n "$CLAUDE_WATCH_NETWORK_FINGERPRINT" && "$network_fingerprint" != "$CLAUDE_WATCH_NETWORK_FINGERPRINT" ]]; then
+        CLAUDE_WATCH_LIFECYCLE_STATE=$(claude_watch_lifecycle_invalidate "$CLAUDE_WATCH_LIFECYCLE_STATE" network-fingerprint-changed "$network_now" "$NETWORK_EVENT_DEBOUNCE_MS") || exit 2
+        CLAUDE_WATCH_NETWORK_GENERATION=$(claude_watch_lifecycle_generation "$CLAUDE_WATCH_LIFECYCLE_STATE") || exit 2
+        claude_watch_invalidate_network_evidence "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION" network-fingerprint-changed || exit 2
         CLAUDE_WATCH_NETWORK_FINGERPRINT="$network_fingerprint"
         claude_watch_collect_network_state "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION" || true
+    elif [[ -z "$CLAUDE_WATCH_NETWORK_FINGERPRINT" ]]; then
+        CLAUDE_WATCH_NETWORK_FINGERPRINT="$network_fingerprint"
     fi
+    CLAUDE_WATCH_LAST_RECONCILIATION_AT=$network_now
+    CLAUDE_WATCH_LIFECYCLE_STATE=$(claude_watch_lifecycle_revalidation_complete "$CLAUDE_WATCH_LIFECYCLE_STATE") || exit 2
     claude_watch_poll_connectivity_worker "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"
     claude_watch_start_connectivity_worker "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION"
     claude_watch_refresh_public_ip_availability "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION" || true
@@ -1138,6 +1276,17 @@ EOF
     public_ipv4=$(claude_watch_render_public_ip_observation IPv4 "$CLAUDE_WATCH_PUBLIC_IPV4_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     public_ipv6=$(claude_watch_render_public_ip_observation IPv6 "$CLAUDE_WATCH_PUBLIC_IPV6_OBSERVATION" "$network_now" "$CLAUDE_WATCH_NETWORK_GENERATION")
     printf '\033[2K%b\n' "${YELLOW}${BOLD}PUBLIC IP MONITORING: ${PUBLIC_IP_MONITORING}; ${public_ipv4}; ${public_ipv6}. Public IP never authorizes traffic or proves routing.${RESET}"
+    lifecycle_reason=$(claude_watch_lifecycle_reason "$CLAUDE_WATCH_LIFECYCLE_STATE")
+    lifecycle_generation=$(claude_watch_lifecycle_generation "$CLAUDE_WATCH_LIFECYCLE_STATE")
+    lifecycle_pending=$(printf '%s\n' "$CLAUDE_WATCH_LIFECYCLE_STATE" | awk -F '|' '{ print $4 }')
+    if [[ "$MACOS_EVENT_MONITOR" == auto && -n "${CLAUDE_WATCH_LIFECYCLE_MONITOR_PID:-}" ]]; then
+        lifecycle_monitor='active'
+    elif [[ "$MACOS_EVENT_MONITOR" == disabled ]]; then
+        lifecycle_monitor='disabled'
+    else
+        lifecycle_monitor='unavailable'
+    fi
+    printf '\033[2K%b\n' "${YELLOW}${BOLD}NETWORK LIFECYCLE: generation=${lifecycle_generation}; last-change=${lifecycle_reason}; revalidation-pending=${lifecycle_pending}; event-monitor=${lifecycle_monitor}; reconciliation<=${NETWORK_RECONCILIATION_INTERVAL_MS}ms. Event hints never prove protection.${RESET}"
 
     if [[ "$timezone_enforcement" == false ]]; then
         printf '\033[2K%b\n' "${YELLOW}${BOLD}TIME ZONE: ${timezone:-Unknown} — protection skipped for this session${RESET}"
@@ -1183,6 +1332,7 @@ EOF
     printf '\033[J'
     }
     render_status
+    claude_watch_ensure_lifecycle_monitor
 
     if [[ ! -t 0 ]]; then
         sleep "$REFRESH_SECONDS"

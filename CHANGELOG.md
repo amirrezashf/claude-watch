@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Phase 10 (partial, lifecycle traffic coverage unavailable)
+
+- Added normalized lifecycle generations, event-storm coalescing, immediate invalidation of affected observations, stale-result rejection, bounded diagnostic cancellation, concise terminal status, and deterministic Bash and Windows fixture coverage.
+- Added a locally compiled, unprivileged macOS `SystemConfiguration` Dynamic Store observer with private token-only event file, worker cleanup, resume/clock-discontinuity invalidation, and bounded refresh reconciliation. Added Windows PowerShell 5.1 address/availability/power event subscriptions with queue draining and `finally` cleanup.
+- Did not change routes, DNS, VPN, firewall, WFP, System Extension, process identity, terminal controls, or enforcement availability. No real network or sleep transition, packet capture, traffic coverage, Windows execution, or application-level protection claim was made.
+
 ## Unreleased — Phase 09 (partial, traffic-level verification unavailable)
 
 - Added read-only, count-only DNS configuration observations and independent

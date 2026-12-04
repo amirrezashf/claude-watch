@@ -60,6 +60,22 @@ assert_fails 'malformed network observation rejected' claude_watch_network_obser
 protection_observation=$(claude_watch_network_observation_create protection UNAVAILABLE phase-07 macos-network-extension-unavailable 100 50 7)
 assert_equals 'UNAVAILABLE' "$(claude_watch_network_effective_status "$protection_observation" 120 7)" 'unavailable enforcement is explicit and fresh'
 
+# Phase 10 lifecycle fixtures are pure state transitions. They never watch a
+# real Dynamic Store key, change a route, or start a diagnostics worker.
+lifecycle_state=$(claude_watch_lifecycle_state_new)
+assert_equals '0' "$(claude_watch_lifecycle_generation "$lifecycle_state")" 'lifecycle starts at generation zero'
+assert_equals 'startup' "$(claude_watch_lifecycle_reason "$lifecycle_state")" 'lifecycle starts with startup reason'
+lifecycle_state=$(claude_watch_lifecycle_invalidate "$lifecycle_state" network-event 100 250)
+assert_equals '1' "$(claude_watch_lifecycle_generation "$lifecycle_state")" 'network event advances generation'
+assert_equals 'true' "$(printf '%s\n' "$lifecycle_state" | awk -F '|' '{ print $4 }')" 'network event requires revalidation'
+assert_equals "$lifecycle_state" "$(claude_watch_lifecycle_invalidate "$lifecycle_state" network-event 200 250)" 'duplicate event storm is coalesced'
+lifecycle_state=$(claude_watch_lifecycle_invalidate "$lifecycle_state" resume-detected 200 250)
+assert_equals '2' "$(claude_watch_lifecycle_generation "$lifecycle_state")" 'resume advances generation despite event debounce'
+lifecycle_state=$(claude_watch_lifecycle_revalidation_complete "$lifecycle_state")
+assert_equals 'false' "$(printf '%s\n' "$lifecycle_state" | awk -F '|' '{ print $4 }')" 'revalidation completion is explicit'
+assert_fails 'invalid lifecycle reason rejected' claude_watch_lifecycle_invalidate "$lifecycle_state" trusted-wifi 300 250
+assert_fails 'backwards lifecycle time rejected' claude_watch_lifecycle_invalidate "$lifecycle_state" network-event 199 250
+
 # Phase 08 pure public-IP state never contacts an endpoint.  These fixtures
 # prove address-family validation, baseline/change deduplication, disagreement,
 # stale cache labelling, and the mandatory enforcement gate.

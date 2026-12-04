@@ -687,6 +687,73 @@ claude_watch_network_is_positive_vpn() {
     [[ "$status" == VERIFIED ]]
 }
 
+# Phase 10 lifecycle records deliberately hold only an event class, never an
+# SSID, address, resolver, gateway, interface name, or route.  A lifecycle
+# event invalidates the current generation; it is not positive network proof.
+# record: generation|last-reason|changed-monotonic-ms|pending-revalidation
+claude_watch_lifecycle_reason_is_valid() {
+    case "$1" in
+        startup|network-event|network-fingerprint-changed|dns-configuration-changed|resume-detected|clock-change-detected|monitor-subscription-failed|periodic-reconciliation) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+claude_watch_lifecycle_state_new() {
+    printf '0|startup|0|true'
+}
+
+claude_watch_lifecycle_state_is_valid() {
+    local record="$1" generation reason changed pending
+    IFS='|' read -r generation reason changed pending <<EOF
+$record
+EOF
+    claude_watch_network_nonnegative_integer "$generation" &&
+        claude_watch_lifecycle_reason_is_valid "$reason" &&
+        claude_watch_network_nonnegative_integer "$changed" &&
+        [[ "$pending" == true || "$pending" == false ]]
+}
+
+claude_watch_lifecycle_generation() {
+    claude_watch_lifecycle_state_is_valid "$1" || return 1
+    printf '%s' "${1%%|*}"
+}
+
+claude_watch_lifecycle_reason() {
+    claude_watch_lifecycle_state_is_valid "$1" || return 1
+    printf '%s\n' "$1" | awk -F '|' '{ print $2 }'
+}
+
+# Duplicate events inside debounce_ms are coalesced.  A different event class
+# always advances the generation, so an address/route/DNS change cannot be
+# hidden behind a noisy availability notification.
+claude_watch_lifecycle_invalidate() {
+    local record="$1" reason="$2" now="$3" debounce_ms="$4"
+    local generation previous_reason changed pending
+    IFS='|' read -r generation previous_reason changed pending <<EOF
+$record
+EOF
+    claude_watch_lifecycle_state_is_valid "$record" || return 1
+    claude_watch_lifecycle_reason_is_valid "$reason" || return 1
+    claude_watch_network_nonnegative_integer "$now" || return 1
+    claude_watch_network_nonnegative_integer "$debounce_ms" || return 1
+    (( now >= changed )) || return 1
+    if [[ "$reason" == "$previous_reason" ]] && (( now - changed < debounce_ms )); then
+        printf '%s' "$record"
+        return 0
+    fi
+    printf '%s|%s|%s|true' "$((generation + 1))" "$reason" "$now"
+}
+
+claude_watch_lifecycle_revalidation_complete() {
+    local record="$1"
+    local generation reason changed pending
+    IFS='|' read -r generation reason changed pending <<EOF
+$record
+EOF
+    claude_watch_lifecycle_state_is_valid "$record" || return 1
+    printf '%s|%s|%s|false' "$generation" "$reason" "$changed"
+}
+
 # Phase 07 policy preparation is deliberately pure. It accepts only complete,
 # fresh evidence and serializes the minimal input a future native adapter would
 # need. It does not install, verify, or remove any network policy.

@@ -22,7 +22,7 @@ The two entry points own platform command invocation, terminal input, time-zone 
 4. If a confirmed target is present while the current policy is unsafe, run the bounded, revalidated termination sequence.
 5. Render status and wait up to two seconds for a key.
 
-This flow is polling-based. It has no event-driven network invalidation, firewall enforcement, telemetry, persistent state, or background service. Phase 05 adds a short-lived macOS diagnostic worker only after route verification; it has a bounded overall budget, single-flight state, cancellation on exit, and result-generation/routing revalidation. Phase 08 adds pure, in-memory public-IP observation state but starts no public-IP worker while enforcement is unavailable.
+Phase 10 adds lifecycle invalidation but not event-driven authorization. Windows consumes documented .NET address/availability/power events from the current PowerShell session. macOS compiles one unprivileged `SystemConfiguration` Dynamic Store observer from checked-in C source using the local compiler, then reads only its fixed event token from a private file. The observer starts after the synchronous process-policy decision, so compilation cannot delay the restrictive path. Both paths normalize a change to a lifecycle reason, advance the generation, cancel obsolete diagnostic work, invalidate affected observations, and recollect evidence before policy evaluation. There is still no firewall enforcement, telemetry, persistent state, background service, or traffic-protection claim. Phase 05 adds a short-lived macOS diagnostic worker only after route verification; it has a bounded overall budget, single-flight state, cancellation on exit, and result-generation/routing revalidation. Phase 08 adds pure, in-memory public-IP observation state but starts no public-IP worker while enforcement is unavailable.
 
 ## Network-state contract (Phase 03)
 
@@ -82,6 +82,23 @@ The time-zone transition keeps the existing confirmation/grace behavior, but it 
 Fast legacy VPN collection is synchronous and remains on the safety path. Phase 03 supplied the explicit interval, timeout, generation, completion, and cancellation state machine; Phase 05 uses it for the macOS worker. The worker is cancelled on normal exit, interruption, timeout, and route-generation change. Windows still has only the Phase 03 scheduler contract in the currently authorized scope.
 
 Windows uses `System.Diagnostics.Stopwatch` elapsed milliseconds for refresh deadlines and observation time. macOS Bash prefers `Time::HiRes` `CLOCK_MONOTONIC` when the system Perl capability is available; its Bash 3.2 fallback is `SECONDS`. Since Bash documents `SECONDS` as system-clock derived, a backwards fallback value becomes `STALE` rather than being accepted. Tests inject numeric times and cover that transition.
+
+## Network lifecycle (Phase 10)
+
+Lifecycle state is a small normalized record: generation, last reason,
+monotonic change time, and revalidation-pending flag. No raw network identity
+is part of this record. The acceptable reasons are generic network event,
+network fingerprint change, DNS configuration change, resume, clock change,
+subscription failure, and reconciliation. Duplicate reasons inside the bounded
+debounce interval coalesce; a different reason advances the generation.
+
+On invalidation, VPN, routing, connectivity, DNS, traffic, and public-IP
+observations become zero-freshness `UNKNOWN` or `STALE`; the Phase 03 schedule
+is cancelled and any owned macOS worker is terminated. Existing freshness and
+generation checks reject late worker output. The monitor can only restore its
+existing local process-policy allowance after a current, fresh `VERIFIED`
+route observation. `protection` stays independently `UNAVAILABLE`, so the
+lifecycle design cannot claim a fail-closed traffic path.
 
 ## Process safety boundary (Phase 02)
 

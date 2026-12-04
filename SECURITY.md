@@ -15,6 +15,7 @@ Claude Watch is a local, interactive helper. Its current mitigation is process t
 - Route verification does not validate or block the VPN endpoint transport path, internet reachability, DNS, public IP, application traffic path, more-specific route exceptions, or leaks. `internet`, `dns`, `protection`, and `quality` remain deferred. The status display must not be interpreted as protection, leak prevention, or a kill switch.
 - Phase 08 may hold a public address in memory while the monitor runs. It does not persist or log that address. No endpoint traffic is currently sent because the required independent enforcement adapter is unavailable. A public IP value, including an observed change, does not prove application routing, authorize traffic, detect a leak, or trigger termination.
 - Phase 09 reads configured resolver metadata only long enough to reduce it to counters. DNS configuration, a successful lookup, a route lookup, and public-IP evidence do not establish DNS traffic paths or the absence of leaks. The repository has no authorized DNS/application-flow observer, packet capture, TLS interception, or receiver-side validation, so its live DNS leak and application-path states are `UNAVAILABLE` rather than clean. DNS names, resolver addresses, destinations, and flow metadata are not persistently logged.
+- Phase 10 event delivery is an early invalidation hint, not a trusted-network signal, authorization, or enforcement mechanism. A missed, delayed, duplicate, or unavailable notification cannot grant permission: the monitor advances generation and uses bounded reconciliation. It still cannot prevent traffic in the interval before its process-stop path runs, during a monitor gap, or during host sleep. Raw event payloads, SSIDs/BSSIDs, local addresses, gateway/resolver values, and interface labels are not persisted or rendered.
 - Time-zone state is not a security signal and changing it is privileged system state. A failed or cancelled change can leave the monitor in a blocked state but does not protect network traffic.
 - The Finder launcher can clone and pull repository content before execution. It has no trusted revision or signature verification. Phase 12 owns its hardening. Do not execute its update or managed-clone paths for tests.
 - Phase 06 is an architecture decision, not a kill switch. The only documented
@@ -66,6 +67,17 @@ It may collect only the minimum metadata needed for an explicit result and
 must clean up owned resources on cancellation. Encrypted DNS (DoH/DoT), local
 stubs/caches, proxy delegation, QUIC, and system-mediated flows remain
 attribution gaps unless the approved observer can demonstrate their coverage.
+
+## Lifecycle-event boundary (Phase 10)
+
+Windows event subscriptions run without a privileged helper and are removed on
+exit. macOS compiles an unprivileged, checked-in `SystemConfiguration`
+observer into a private temporary directory and removes it on exit. It writes
+only a fixed event token; Dynamic Store keys and values never reach Bash. A
+subscription failure must remain visible as `monitor-subscription-failed` and
+must not disable reconciliation or turn `UNAVAILABLE` protection into a
+success state. Do not add a background service, telemetry, polling of SSIDs,
+or raw event logging to compensate for delivery gaps.
 
 ## Reporting a vulnerability
 

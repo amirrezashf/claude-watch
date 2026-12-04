@@ -48,6 +48,8 @@ $RefreshSeconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_REFR
 $NetworkObservationFreshMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_OBSERVATION_FRESH_MS' -DefaultValue 5000
 $NetworkDiagnosticIntervalMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_DIAGNOSTIC_INTERVAL_MS' -DefaultValue 30000
 $NetworkDiagnosticTimeoutMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_DIAGNOSTIC_TIMEOUT_MS' -DefaultValue 2000
+$NetworkReconciliationMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_NETWORK_RECONCILIATION_MS' -DefaultValue 5000
+$NetworkEventDebounceMilliseconds = Get-ClaudeWatchNonNegativeIntegerSetting -Name 'CLAUDE_WATCH_NETWORK_EVENT_DEBOUNCE_MS' -DefaultValue 250
 $PublicIpIntervalMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_PUBLIC_IP_INTERVAL_MS' -DefaultValue 300000
 $PublicIpTimeoutMilliseconds = Get-ClaudeWatchPositiveIntegerSetting -Name 'CLAUDE_WATCH_PUBLIC_IP_TIMEOUT_MS' -DefaultValue 3000
 $PublicIpRetryLimit = Get-ClaudeWatchNonNegativeIntegerSetting -Name 'CLAUDE_WATCH_PUBLIC_IP_RETRY_LIMIT' -DefaultValue 1
@@ -83,6 +85,11 @@ $script:ClaudeWatchNetworkClock.Start()
 if ($RefreshSeconds -le 0 -or $NetworkObservationFreshMilliseconds -le 0 -or
     $NetworkDiagnosticIntervalMilliseconds -le 0 -or $NetworkDiagnosticTimeoutMilliseconds -le 0) {
     throw 'Claude Watch timing configuration values must be positive.'
+}
+if ($NetworkReconciliationMilliseconds -lt 1000 -or $NetworkReconciliationMilliseconds -gt 300000 -or
+    $NetworkEventDebounceMilliseconds -gt $NetworkReconciliationMilliseconds -or
+    ($RefreshSeconds * 1000) -gt $NetworkReconciliationMilliseconds) {
+    throw 'Claude Watch lifecycle timing configuration is out of bounds.'
 }
 
 function Get-ClaudeDesktopInstallLocations {
@@ -535,6 +542,82 @@ function Stop-NetworkDiagnosticSchedule {
     $Schedule.State = 'Idle'
     $Schedule.ActiveGeneration = -1
     $Schedule.ActiveStartedAt = -1
+}
+
+# Phase 10 state contains only a normalized reason code.  It never retains an
+# SSID, address, resolver, gateway, interface name, or route.  Events are an
+# invalidation signal, not positive evidence or an authorization decision.
+function New-NetworkLifecycleState {
+    return [pscustomobject]@{
+        Generation = [int64]0
+        LastReason = 'startup'
+        ChangedAt = [int64]0
+        PendingRevalidation = $true
+    }
+}
+
+function Update-NetworkLifecycleState {
+    param(
+        [Parameter(Mandatory = $true)]$State,
+        [ValidateSet('network-event', 'network-fingerprint-changed', 'dns-configuration-changed', 'resume-detected', 'clock-change-detected', 'monitor-subscription-failed')]
+        [string]$Reason,
+        [Parameter(Mandatory = $true)][int64]$Now,
+        [Parameter(Mandatory = $true)][int64]$DebounceMilliseconds
+    )
+
+    if ($Now -lt $State.ChangedAt -or $DebounceMilliseconds -lt 0) { throw 'Invalid lifecycle clock state.' }
+    if ($Reason -eq $State.LastReason -and ($Now - $State.ChangedAt) -lt $DebounceMilliseconds) { return $State }
+    $State.Generation = [int64]($State.Generation + 1)
+    $State.LastReason = $Reason
+    $State.ChangedAt = $Now
+    $State.PendingRevalidation = $true
+    return $State
+}
+
+function Complete-NetworkLifecycleRevalidation {
+    param([Parameter(Mandatory = $true)]$State)
+    $State.PendingRevalidation = $false
+    return $State
+}
+
+# PowerShell 5.1 consumes .NET events through its session queue.  Registration
+# failures are non-fatal because state reconciliation remains mandatory.
+function Register-ClaudeWatchLifecycleSubscriptions {
+    $subscriptions = New-Object System.Collections.ArrayList
+    foreach ($item in @(
+        @{ InputObject = [System.Net.NetworkInformation.NetworkChange]; EventName = 'NetworkAddressChanged'; SourceIdentifier = 'ClaudeWatch.NetworkAddress' },
+        @{ InputObject = [System.Net.NetworkInformation.NetworkChange]; EventName = 'NetworkAvailabilityChanged'; SourceIdentifier = 'ClaudeWatch.NetworkAvailability' },
+        @{ InputObject = [Microsoft.Win32.SystemEvents]; EventName = 'PowerModeChanged'; SourceIdentifier = 'ClaudeWatch.PowerMode' }
+    )) {
+        try {
+            $subscription = Register-ObjectEvent -InputObject $item.InputObject -EventName $item.EventName -SourceIdentifier $item.SourceIdentifier -ErrorAction Stop
+            [void]$subscriptions.Add($subscription)
+        }
+        catch {}
+    }
+    return @($subscriptions)
+}
+
+function Receive-ClaudeWatchLifecycleReason {
+    $events = @(Get-Event -ErrorAction SilentlyContinue | Where-Object { $_.SourceIdentifier -like 'ClaudeWatch.*' })
+    if ($events.Count -eq 0) { return $null }
+    $reason = 'network-event'
+    foreach ($event in $events) {
+        if ($event.SourceIdentifier -eq 'ClaudeWatch.PowerMode') {
+            if ($event.SourceEventArgs.Mode.ToString() -eq 'Resume') { $reason = 'resume-detected' }
+        }
+        Remove-Event -EventIdentifier $event.EventIdentifier -ErrorAction SilentlyContinue
+    }
+    return $reason
+}
+
+function Unregister-ClaudeWatchLifecycleSubscriptions {
+    param([object[]]$Subscriptions)
+    foreach ($subscription in @($Subscriptions)) {
+        if ($null -ne $subscription) {
+            Unregister-Event -SubscriptionId $subscription.SubscriptionId -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 function Get-TargetTimeZone {
@@ -1074,6 +1157,7 @@ function Show-Status {
         [Parameter(Mandatory = $true)]$PublicIpv6Observation,
         [Parameter(Mandatory = $true)][int64]$NetworkNow,
         [Parameter(Mandatory = $true)][int64]$NetworkGeneration,
+        [Parameter(Mandatory = $true)]$NetworkLifecycle,
         [Parameter(Mandatory = $true)]$NetworkPolicy,
         [bool]$AutoKilled,
         [string]$AutoKillReason,
@@ -1134,6 +1218,7 @@ function Show-Status {
     Write-StatusLine ('DNS LEAK VERIFICATION: {0} ({1}); no absence-of-leak claim without authorized flow evidence.' -f $dnsLeakStatus, $DnsLeakObservation.ReasonCode) Yellow
     Write-StatusLine ('APPLICATION TRAFFIC PATH: {0} ({1}); route and public-IP evidence do not prove per-application traversal.' -f $trafficStatus, $TrafficObservation.ReasonCode) Yellow
     Write-StatusLine ('PUBLIC IP MONITORING: {0}; {1}; {2}. Public IP never authorizes traffic or proves routing.' -f $PublicIpMonitoring, (Format-PublicIpObservation $PublicIpv4Observation $NetworkNow $NetworkGeneration), (Format-PublicIpObservation $PublicIpv6Observation $NetworkNow $NetworkGeneration)) Yellow
+    Write-StatusLine ('NETWORK LIFECYCLE: generation={0}; last-change={1}; reconciliation<={2}ms. Event hints never prove protection.' -f $NetworkLifecycle.Generation, $NetworkLifecycle.LastReason, $NetworkReconciliationMilliseconds) Yellow
 
     Write-StatusLine ''
     if (-not $TimeZoneEnforced) {
@@ -1199,6 +1284,13 @@ function Invoke-SelfTest {
     if (-not (Start-NetworkDiagnosticSchedule -Schedule $diagnosticSchedule -Now 100 -Generation 1 -Interval 50)) { throw 'Diagnostic schedule start failed.' }
     if (Complete-NetworkDiagnosticSchedule -Schedule $diagnosticSchedule -Now 151 -Generation 1 -Timeout 50) { throw 'Diagnostic timeout was accepted.' }
     if (-not (Complete-NetworkDiagnosticSchedule -Schedule $diagnosticSchedule -Now 120 -Generation 1 -Timeout 50)) { throw 'Diagnostic completion failed.' }
+    $lifecycle = New-NetworkLifecycleState
+    $lifecycle = Update-NetworkLifecycleState -State $lifecycle -Reason network-event -Now 100 -DebounceMilliseconds 250
+    if ($lifecycle.Generation -ne 1 -or -not $lifecycle.PendingRevalidation) { throw 'Lifecycle invalidation failed.' }
+    $lifecycle = Update-NetworkLifecycleState -State $lifecycle -Reason network-event -Now 200 -DebounceMilliseconds 250
+    if ($lifecycle.Generation -ne 1) { throw 'Lifecycle event coalescing failed.' }
+    $lifecycle = Update-NetworkLifecycleState -State $lifecycle -Reason resume-detected -Now 200 -DebounceMilliseconds 250
+    if ($lifecycle.Generation -ne 2) { throw 'Lifecycle resume generation failed.' }
 
     $claudeSample = [pscustomobject]@{
         ProcessId  = 10001
@@ -1269,6 +1361,10 @@ $timeZoneEnforcement = -not $NoTimeZone
 $iranHold = $false
 $networkGeneration = 0
 $networkDiagnosticSchedule = New-NetworkDiagnosticSchedule
+$networkLifecycle = New-NetworkLifecycleState
+$networkFingerprint = $null
+$lifecycleSubscriptions = @(Register-ClaudeWatchLifecycleSubscriptions)
+$lifecycleSubscriptionFailureReported = $false
 $publicIpv4Observation = New-PublicIpObservation -Family ipv4 -Status DISABLED -Current '' -Previous '' -ObservedAt 0 -ValidFor 0 -Source phase-08 -Generation 0 -ReasonCode monitoring-disabled
 $publicIpv6Observation = New-PublicIpObservation -Family ipv6 -Status DISABLED -Current '' -Previous '' -ObservedAt 0 -ValidFor 0 -Source phase-08 -Generation 0 -ReasonCode monitoring-disabled
 
@@ -1278,9 +1374,27 @@ try {
 
     while (-not $exitRequested) {
         $claudeProcesses = @(Get-ClaudeProcesses)
-        $networkGeneration++
         $networkNow = Get-NetworkNowMilliseconds
+        $lifecycleReason = Receive-ClaudeWatchLifecycleReason
+        if ($null -eq $lifecycleReason -and $lifecycleSubscriptions.Count -eq 0 -and -not $lifecycleSubscriptionFailureReported) {
+            $lifecycleReason = 'monitor-subscription-failed'
+            $lifecycleSubscriptionFailureReported = $true
+        }
+        if ($null -ne $lifecycleReason) {
+            $networkLifecycle = Update-NetworkLifecycleState -State $networkLifecycle -Reason $lifecycleReason -Now $networkNow -DebounceMilliseconds $NetworkEventDebounceMilliseconds
+            Stop-NetworkDiagnosticSchedule -Schedule $networkDiagnosticSchedule
+        }
+        $networkGeneration = $networkLifecycle.Generation
         $networkState = Get-NetworkState -ObservedAt $networkNow -Generation $networkGeneration
+        $currentFingerprint = '{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}' -f $networkState.Vpn.Status, $networkState.Vpn.ReasonCode, $networkState.Routing.Status, $networkState.Routing.ReasonCode, $networkState.DnsConfigurationSummary.ResolverCount, $networkState.DnsConfigurationSummary.Ipv4Count, $networkState.DnsConfigurationSummary.Ipv6Count, $networkState.DnsConfigurationSummary.ScopedCount
+        if ($null -ne $networkFingerprint -and $currentFingerprint -ne $networkFingerprint) {
+            $networkLifecycle = Update-NetworkLifecycleState -State $networkLifecycle -Reason 'network-fingerprint-changed' -Now $networkNow -DebounceMilliseconds $NetworkEventDebounceMilliseconds
+            $networkGeneration = $networkLifecycle.Generation
+            Stop-NetworkDiagnosticSchedule -Schedule $networkDiagnosticSchedule
+            $networkState = Get-NetworkState -ObservedAt $networkNow -Generation $networkGeneration
+        }
+        $networkFingerprint = $currentFingerprint
+        $networkLifecycle = Complete-NetworkLifecycleRevalidation -State $networkLifecycle
         if ($PublicIpMonitoring -eq 'disabled') {
             $publicIpv4Observation = Set-PublicIpObservationUnavailable $publicIpv4Observation DISABLED monitoring-disabled $networkNow $NetworkObservationFreshMilliseconds $networkGeneration
             $publicIpv6Observation = Set-PublicIpObservationUnavailable $publicIpv6Observation DISABLED monitoring-disabled $networkNow $NetworkObservationFreshMilliseconds $networkGeneration
@@ -1370,7 +1484,7 @@ try {
             $claudeProcesses = @(Get-ClaudeProcesses)
         }
 
-        Show-Status -ClaudeProcesses $claudeProcesses -VpnObservation $networkState.Vpn -ProtectionObservation $networkState.Protection -DnsConfigurationObservation $networkState.DnsConfiguration -DnsConfigurationSummary $networkState.DnsConfigurationSummary -DnsLeakObservation $networkState.DnsLeak -TrafficObservation $networkState.Traffic -PublicIpv4Observation $publicIpv4Observation -PublicIpv6Observation $publicIpv6Observation -NetworkNow $networkNow -NetworkGeneration $networkGeneration -NetworkPolicy $networkPolicy -AutoKilled $autoKilled `
+        Show-Status -ClaudeProcesses $claudeProcesses -VpnObservation $networkState.Vpn -ProtectionObservation $networkState.Protection -DnsConfigurationObservation $networkState.DnsConfiguration -DnsConfigurationSummary $networkState.DnsConfigurationSummary -DnsLeakObservation $networkState.DnsLeak -TrafficObservation $networkState.Traffic -PublicIpv4Observation $publicIpv4Observation -PublicIpv6Observation $publicIpv6Observation -NetworkNow $networkNow -NetworkGeneration $networkGeneration -NetworkLifecycle $networkLifecycle -NetworkPolicy $networkPolicy -AutoKilled $autoKilled `
             -AutoKillReason $autoKillReason -CurrentTimeZone $currentTimeZone `
             -TargetTimeZone $targetTimeZone -TimeZoneSynced $timeZoneSynced `
             -TimeZoneChangeFailed $timeZoneChangeFailed -TimeZoneChangedTo $timeZoneChangedTo `
@@ -1418,6 +1532,7 @@ try {
 }
 finally {
     Stop-NetworkDiagnosticSchedule -Schedule $networkDiagnosticSchedule
+    Unregister-ClaudeWatchLifecycleSubscriptions -Subscriptions $lifecycleSubscriptions
     [Console]::CursorVisible = $originalCursorVisible
     Write-Host 'Monitor stopped.' -ForegroundColor Cyan
 }

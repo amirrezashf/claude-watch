@@ -131,6 +131,20 @@ Assert-True (-not (Complete-NetworkDiagnosticSchedule -Schedule $schedule -Now 1
 Assert-True (Complete-NetworkDiagnosticSchedule -Schedule $schedule -Now 120 -Generation 7 -Timeout 50) 'current diagnostic completion accepted'
 Stop-NetworkDiagnosticSchedule -Schedule $schedule
 Assert-Equal 'Idle' $schedule.State 'diagnostic cancellation cleanup'
+
+# Phase 10 fixtures are pure lifecycle transitions. They do not register a
+# real event handler, suspend Windows, alter a route, or start a worker.
+$lifecycle = New-NetworkLifecycleState
+Assert-Equal 0 $lifecycle.Generation 'lifecycle starts at generation zero'
+$lifecycle = Update-NetworkLifecycleState -State $lifecycle -Reason network-event -Now 100 -DebounceMilliseconds 250
+Assert-Equal 1 $lifecycle.Generation 'network event advances generation'
+Assert-True $lifecycle.PendingRevalidation 'network event requires revalidation'
+$lifecycle = Update-NetworkLifecycleState -State $lifecycle -Reason network-event -Now 200 -DebounceMilliseconds 250
+Assert-Equal 1 $lifecycle.Generation 'duplicate event storm is coalesced'
+$lifecycle = Update-NetworkLifecycleState -State $lifecycle -Reason resume-detected -Now 200 -DebounceMilliseconds 250
+Assert-Equal 2 $lifecycle.Generation 'resume advances generation despite debounce'
+$lifecycle = Complete-NetworkLifecycleRevalidation -State $lifecycle
+Assert-True (-not $lifecycle.PendingRevalidation) 'lifecycle revalidation completion is explicit'
 Assert-True (Test-VpnAdapter ([pscustomobject]$Fixtures.VpnAdapter)) 'VPN adapter matching'
 Assert-True (-not (Test-VpnAdapter ([pscustomobject]$Fixtures.EthernetAdapter))) 'Ethernet adapter rejection'
 
