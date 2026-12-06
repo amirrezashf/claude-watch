@@ -29,6 +29,12 @@ independent physical/tunnel capture plus receiver evidence are absent. It adds
 no supported protected configuration and no traffic claim; see
 [Phase 17](PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md).
 
+Phase 19 reran only safe deterministic checks on macOS 27.2.1/arm64 and
+closed a portable CI-suite omission. It did not run a monitor, VPN, traffic
+test, performance baseline, 24-hour soak, Intel validation, or independent
+external security review. The macOS release verdict remains **NOT READY**; see
+[Phase 19](PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md).
+
 ## Before a release
 
 1. Obtain explicit approval for the exact SemVer and distribution channel.
@@ -92,6 +98,8 @@ is a destructive operator action, not an automatic recovery path.
 Phase 15 فقط planning آمادگی را تکمیل کرده است: candidate مشروط content filter و طرح lab برگشت‌پذیر ثبت شده‌اند، اما product approval، ownership entitlement/certificate/profile، Xcode کامل، consent deployment reviewشده، target native، package امضاشده/notarized و evidence ترافیک وجود ندارند. binding هر flow به tunnel انتخاب‌شده و رفتار flow موجود اثبات نشده‌اند؛ در نتیجه runtime همچنان `UNAVAILABLE` است و Phase 15 هیچ release gate یا claim حفاظت را مجاز نمی‌کند. [Phase 15](PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md) را ببینید.
 
 Phase 17 traffic matrix را اجرا نکرده است: adapter امضاشده/entitled، lab ایزولهٔ مجاز، fixture و endpointهای متعلق به پروژه، policy receipt و evidence مستقل capture فیزیکی/tunnel و receiver وجود ندارند. هیچ configuration محافظت‌شده یا claim ترافیک اضافه نشده است. [Phase 17](PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md) را ببینید.
+
+Phase 19 فقط بررسی‌های deterministic امن را در macOS 27.2.1/arm64 تکرار و یک omission از suiteهای قابل‌حمل CI را رفع کرده است. monitor، VPN، traffic test، baseline عملکرد، soak بیست‌وچهارساعته، اعتبارسنجی Intel یا independent external security review اجرا نشده است؛ verdict انتشار macOS همچنان **NOT READY** است. [Phase 19](PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md) را ببینید.
 
 ### فرایند انتشار
 

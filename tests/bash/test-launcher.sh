@@ -55,6 +55,11 @@ assert_success claude_watch_launcher_revision_is_valid '0123456789abcdef01234567
 assert_failure claude_watch_launcher_revision_is_valid '01234567'
 assert_failure claude_watch_launcher_revision_is_valid '0123456789abcdef0123456789abcdef0123456G'
 
+chmod 720 "$repo/claude-watch.sh" || exit 1
+assert_failure claude_watch_launcher_validate_repository "$repo"
+chmod 700 "$repo/claude-watch.sh" || exit 1
+assert_success claude_watch_launcher_validate_repository "$repo"
+
 git -C "$repo" remote set-url origin 'https://github.com/example/other.git' || exit 1
 assert_failure claude_watch_launcher_validate_repository "$repo"
 git -C "$repo" remote set-url origin "$CLAUDE_WATCH_CANONICAL_REPOSITORY_URL" || exit 1

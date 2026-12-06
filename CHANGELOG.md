@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — Phase 19 (macOS release evidence blocked)
+
+- Added the exact macOS Apple-silicon safe-check baseline, a compatibility and
+  evidence matrix, resource/soak evidence contract, security-review scope, and
+  an explicit `NOT READY` macOS release verdict. Intel, VPN/network, traffic,
+  performance, 24-hour soak, and independent-review requirements remain
+  blocked rather than inferred.
+- Added the safe enforcement-readiness and Phase 09 lab-readiness fixture
+  suites to the portable Compatibility workflow.
+- Added a launcher regression for rejection of a group-writable tracked entry
+  point and a documentation safeguard for Phase 19 release boundaries.
+
 ## Unreleased — Phase 18 (active observability blocked)
 
 - Recorded the per-capability Phase 18 acceptance contract for connectivity,

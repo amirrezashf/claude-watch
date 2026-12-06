@@ -12,6 +12,7 @@
 *.pcap
 *.pcapng
 captures/
+evidence/phase19/
 
 # Editor, operating-system, and generated files
 .DS_Store
