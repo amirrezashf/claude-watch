@@ -167,6 +167,26 @@ an authorized Windows host validates layer conditions, IPv4/IPv6 TCP/UDP,
 existing flows, failure behavior, and recovery. No implementation in this
 repository changes the current process-stop policy.
 
+## Phase 15 macOS authorization boundary
+
+Phase 15 adds a planning-only authorization contract in
+[the macOS programme record](PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md). A
+product-owned content-filter System Extension is the smallest conditional
+candidate because its documented flow API exposes source-app metadata. It is
+not selected for production: the current evidence does not establish a
+per-flow binding to the independently selected tunnel or strict existing-flow
+revocation. Until an entitled isolated prototype proves both, no component may
+report `ENFORCED`; the monitor continues to report `UNAVAILABLE`.
+
+The future host app, adapter, and optional control provider have separate
+trust boundaries. Authenticated local IPC must bind policy revision, random
+nonce, lifecycle generation, verified process identity, explicit IPv4/IPv6
+TCP/UDP coverage, and a prototype-proven tunnel relation. Every stale,
+ambiguous, delegated, unsupported, denied, partial, crash, or cleanup state is
+restrictive and truthful. Only exact adapter-owned configuration is eligible
+for enumeration or removal; PF, firewall/VPN changes, and foreign extensions
+are outside its authority.
+
 ---
 
 <div dir="rtl">
@@ -184,5 +204,11 @@ repository changes the current process-stop policy.
 هر observation شامل `kind`، `status`، `source`، `reason-code`، زمان monotonic، window اعتبار و generation است. statusهای `UNKNOWN`، `CANDIDATE`، `VERIFIED`، `ABSENT`، `ERROR`، `STALE`، `NOT_IMPLEMENTED`، `UNAVAILABLE` و برای adapter، `ENFORCED` هستند. فقط VPN تازهٔ `VERIFIED` اجازهٔ فرایند می‌دهد؛ سایر وضعیت‌ها fail-closed هستند. نام interface/profile به‌تنهایی `CANDIDATE` است و route evidence هرگز traffic enforcement نیست.
 
 public-IP، DNS configuration/flow، application traffic، quality و lifecycle هرکدام state مستقل دارند. worker فعال public-IP/quality تا وجود VPN/route تازه و adapter واقعی `ENFORCED` شروع نمی‌شود. وضعیت فعلی protection و flow visibility، `UNAVAILABLE` است. diagnostic macOS نیز bounded، route-gated و مستقل از process policy است. CI Linux فقط regression Bash است و evidence ترافیک، VPN زنده یا distribution نیست.
+
+### مرز مجوزدهی Phase 15 در macOS
+
+Phase 15 فقط قرارداد برنامهٔ مجوزدهی را در [رکورد macOS](PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md) ثبت می‌کند. Content-filter System Extension متعلق به محصول کوچک‌ترین candidate مشروط است، زیرا API مستند آن metadata مبدأ flow را دارد؛ اما هنوز binding هر flow به tunnel انتخاب‌شده و قطع سخت flowهای موجود اثبات نشده است. بنابراین معماری production انتخاب نشده و monitor همچنان فقط `UNAVAILABLE` گزارش می‌کند.
+
+در طراحی آینده، host app، adapter و control provider احتمالی trust boundary جدا دارند. IPC محلی authenticated باید revision، nonce تصادفی، generation، هویت تأییدشده، پوشش صریح IPv4/IPv6 و TCP/UDP و relation تونلِ اثبات‌شده در prototype را مقید کند. هر حالت stale، مبهم، delegated، unsupported، denied، partial، crash یا cleanup restrictive و صادقانه است. فقط configuration دارای ownership دقیق adapter قابل enumerate یا remove است؛ PF، تغییر firewall/VPN و extensionهای دیگر خارج از اختیار آن‌اند.
 
 </div>

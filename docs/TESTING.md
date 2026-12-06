@@ -16,7 +16,7 @@ All tests must be deterministic and non-destructive. They must not start the int
 | macOS | `bash ./tests/bash/test-enforcement-readiness.sh` | Read-only Phase 07 prerequisite preflight and its conservative blocked result | PASS locally (Phase 07) |
 | macOS | `bash ./tests/bash/test-phase09-lab-readiness.sh` | Phase 09 isolated-lab preflight fixture; explicit operator attestation, distinct interfaces, owned endpoint labels, and no-capture boundary | PASS locally (Phase 09) |
 | macOS | `bash ./claude-watch.sh --self-test` | Deterministic time-zone, verified-routing policy/scheduler, and enforcement-unavailable logic | PASS locally (Phase 07) |
-| macOS / Linux CI | `bash ./tools/check-documentation.sh` | Required documentation presence, paired English/Persian sections in active guides, contribution maintenance rule, and local Markdown-file links | PASS locally; CI required after merge candidate push |
+| macOS / Linux CI | `bash ./tools/check-documentation.sh` | Required documentation presence, paired English/Persian sections in active guides, contribution maintenance rule, local Markdown-file links, and the Phase 15 authorization gate/status safeguards | PASS locally; CI required after merge candidate push |
 | macOS | `bash ./tests/bash/test-phase10-lifecycle-monitor.sh` | Compiles the unprivileged Phase 10 Dynamic Store/IOKit observer, verifies it remains alive, injects fixed network and resume tokens into its private event file, and verifies cleanup | PASS locally (Phase 10); does not generate a Dynamic Store/network or power callback |
 | Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\windows\ClaudeWatch.Tests.ps1` | AppX identity, route/interface/metric fixtures, Phase 08 public-IP pure state/gate fixtures, Phase 09 flow models, Phase 10 lifecycle, and Phase 11 pure quality calculations/gate | NOT RUN — explicitly excluded by the current project scope |
 | Windows | `powershell -NoProfile -ExecutionPolicy Bypass -File .\claude-watch.ps1 -SelfTest` | AppX identity, time-zone, and structured-state logic | NOT RUN — explicitly excluded by the current project scope |
@@ -68,9 +68,11 @@ The single `Compatibility` workflow has explicit `contents: read` permission and
 
 The documentation check is intentionally lightweight and dependency-free: it
 verifies required files, paired language sections in active guidance, the
-documentation maintenance rule, and repository-local Markdown file links. It does not prove
-translation quality, semantic equivalence, rendered GitHub anchors, external
-URLs, or security claims; those remain review responsibilities.
+documentation maintenance rule, repository-local Markdown file links, and the
+presence of the Phase 15 gate matrix with its blocked implementation/runtime
+status. It does not prove translation quality, semantic equivalence, rendered
+GitHub anchors, external URLs, Apple approval, entitlement/signing state,
+traffic behavior, or security claims; those remain review responsibilities.
 
 ---
 
@@ -82,6 +84,6 @@ URLs, or security claims; those remain review responsibilities.
 
 در macOS arm64 با Bash 3.2.57، syntax، core fixture، launcher fixture، enforcement-readiness، Phase 09 lab-readiness، Phase 10 lifecycle monitor، self-test و documentation check به‌صورت محلی PASS شده‌اند. این evidence ترافیک، soak، performance، installation، Intel macOS یا Windows را اثبات نمی‌کند. Windows PowerShell fixture و self-test در scope مجاز فعلی `NOT RUN` هستند و نباید به CI Windows افزوده شوند.
 
-workflow Compatibility در Linux فقط Bash syntax، fixtureهای core/launcher، self-test و documentation check را اجرا می‌کند. CI Linux جایگزین platform validation macOS/Windows نیست. documentation check وجود فایل‌های لازم، بخش‌های جفت‌شدهٔ زبان در راهنماهای فعال، rule نگهداری مستندات و linkهای محلی Markdown را بررسی می‌کند؛ کیفیت ترجمه، برابری معنایی، anchorهای renderشده، URL خارجی یا ادعای امنیتی را اثبات نمی‌کند.
+workflow Compatibility در Linux فقط Bash syntax، fixtureهای core/launcher، self-test و documentation check را اجرا می‌کند. CI Linux جایگزین platform validation macOS/Windows نیست. documentation check وجود فایل‌های لازم، بخش‌های جفت‌شدهٔ زبان در راهنماهای فعال، rule نگهداری مستندات، linkهای محلی Markdown و حضور gate matrix فاز ۱۵ با وضعیت implementation/runtime مسدود را بررسی می‌کند؛ کیفیت ترجمه، برابری معنایی، anchorهای renderشده، URL خارجی، approval اپل، entitlement/signing، رفتار ترافیک یا ادعای امنیتی را اثبات نمی‌کند.
 
 </div>

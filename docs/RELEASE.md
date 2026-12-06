@@ -14,6 +14,15 @@ and explicitly authorized Windows PowerShell 5.1/WFP validation. See
 [RELEASE_CANDIDATE.md](RELEASE_CANDIDATE.md) and
 [Phase 13](PHASE_13_QA_SECURITY_RELIABILITY.md).
 
+Phase 15 completed readiness planning only. It records a conditional macOS
+content-filter System Extension candidate and a reversible lab design, but not
+product approval, entitlement/certificate/profile ownership, full Xcode,
+reviewed deployment consent, a native target, a signed/notarized package, or
+traffic evidence. Per-flow selected-tunnel binding and existing-flow behavior
+are unproven. The runtime therefore remains `UNAVAILABLE`; Phase 15 neither
+removes a release gate nor authorizes a protection claim. See
+[Phase 15](PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md).
+
 ## Before a release
 
 1. Obtain explicit approval for the exact SemVer and distribution channel.
@@ -73,6 +82,8 @@ is a destructive operator action, not an automatic recovery path.
 نسخهٔ پیشنهادی `0.1.0-rc.1` فقط proposal است. tag، GitHub Release، package، distributable دارای checksum، signature، notarization یا provenance attestation ایجاد نشده است. وضعیت مخزن development/release-candidate preparation است، نه انتشار پایدار.
 
 انتشار پایدار تا زمان وجود adapter enforcement متعلق به محصول، traffic proof ایزوله و مجاز، soak بیست‌وچهارساعته روی پلتفرم اصلی، baseline عملکرد monitor، evidence نصب/update/recovery/removal، پوشش macOS Intel و Windows PowerShell 5.1/WFP مجاز مسدود است.
+
+Phase 15 فقط planning آمادگی را تکمیل کرده است: candidate مشروط content filter و طرح lab برگشت‌پذیر ثبت شده‌اند، اما product approval، ownership entitlement/certificate/profile، Xcode کامل، consent deployment reviewشده، target native، package امضاشده/notarized و evidence ترافیک وجود ندارند. binding هر flow به tunnel انتخاب‌شده و رفتار flow موجود اثبات نشده‌اند؛ در نتیجه runtime همچنان `UNAVAILABLE` است و Phase 15 هیچ release gate یا claim حفاظت را مجاز نمی‌کند. [Phase 15](PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md) را ببینید.
 
 ### فرایند انتشار
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — Phase 15 (macOS readiness planning; implementation blocked)
+
+- Added an auditable macOS authorization gate matrix, conditional
+  content-filter System Extension assessment, restrictive future adapter/IPC
+  contract, consent/privacy/signing requirements, acceptance evidence matrix,
+  and reversible isolated-lab/rollback design.
+- Reproduced the read-only enforcement preflight: full Xcode, a native provider
+  target, and a production content-filter entitlement manifest are missing.
+  Product approval, Apple capability/profile evidence, reviewed deployment,
+  and an authorized laboratory are also absent.
+- Made no executable, entitlement, signing, privilege, network-policy,
+  firewall/PF, VPN, capture, or production-session change. No production
+  architecture is selected because selected-tunnel binding and existing-flow
+  behavior are unproven; `UNAVAILABLE` remains the only truthful runtime state.
+- Extended the dependency-free documentation check so CI preserves the Phase 15
+  authorization record, gate matrix, and blocked implementation/runtime status.
+
 ## Unreleased — Phase 14 (documentation and synchronization)
 
 - Added a practical bilingual user guide that explains the mental model,

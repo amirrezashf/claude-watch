@@ -36,6 +36,17 @@ Claude Watch is a local, interactive helper. Its current mitigation is process t
   BFE behavior, and recovery. PF, vendor VPN extensions, and high-level
   Windows Firewall scripting are not accepted substitutes. See
   [ADR-006](docs/ADR-006-network-enforcement.md).
+- Phase 15 is an authorization and lab-design record, not a reopened native
+  implementation. Its conditional macOS content-filter System Extension
+  candidate has documented source-app-flow metadata, but no verified
+  per-flow selected-tunnel binding or existing-flow guarantee. It therefore
+  cannot be installed, called `ENFORCED`, or used as a protection claim until
+  the external approvals and isolated traffic matrix in
+  [the Phase 15 record](docs/PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md) are
+  complete. Its proposed IPC, logs, and recovery design are restrictive:
+  unknown identity/path, stale policy, consent loss, partial state, crash, or
+  cleanup failure never broadens policy; only exact owned configuration may be
+  removed.
 
 ## Enforcement availability (Phase 07)
 
@@ -113,6 +124,7 @@ Claude Watch یک ابزار محلی و تعاملی است. mitigation فعل�
 - route verification، transport VPN، internet reachability، DNS، public IP، application traffic، exceptionهای route یا leak را اثبات یا مسدود نمی‌کند.
 - public-IP در حافظه است و log/persist نمی‌شود. DNS configuration فقط به counter تقلیل می‌یابد. در نبود observer مجاز، DNS leak و application path صریحاً `UNAVAILABLE` هستند.
 - lifecycle event فقط hint ابطال شواهد است و quality نیز مجوز، VPN یا حفاظت را اثبات نمی‌کند. time zone سیگنال امنیتی نیست.
+- Phase 15 فقط رکورد مجوزدهی و طراحی lab است، نه بازگشایی implementation native. candidate مشروط content filter در macOS metadata مبدأ flow دارد، اما binding هر flow به tunnel انتخاب‌شده و guarantee مربوط به flow موجود هنوز اثبات نشده است. بنابراین تا زمان approval خارجی و traffic matrix ایزوله در [رکورد Phase 15](docs/PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md)، نصب، `ENFORCED` یا claim حفاظت مجاز نیست. IPC، log و recovery پیشنهادی restrictive هستند: هویت/path نامعلوم، policy کهنه، از دست‌رفتن consent، حالت partial، crash یا cleanup failure هرگز policy را بازتر نمی‌کنند و فقط configuration با ownership دقیق قابل حذف است.
 
 ### وضعیت enforcement و حریم خصوصی
 

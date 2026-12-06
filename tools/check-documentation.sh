@@ -8,7 +8,7 @@ set -eu
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ROOT_DIR"
 
-required_files='README.md CHANGELOG.md AGENTS.md CONTRIBUTING.md SECURITY.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/TESTING.md docs/CONFIGURATION.md docs/INSTALLATION.md docs/USER_GUIDE.md docs/TROUBLESHOOTING.md docs/COMPATIBILITY.md docs/ROADMAP.md docs/RELEASE.md docs/UPSTREAM_SYNC.md'
+required_files='README.md CHANGELOG.md AGENTS.md CONTRIBUTING.md SECURITY.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/TESTING.md docs/CONFIGURATION.md docs/INSTALLATION.md docs/USER_GUIDE.md docs/TROUBLESHOOTING.md docs/COMPATIBILITY.md docs/ROADMAP.md docs/RELEASE.md docs/UPSTREAM_SYNC.md docs/PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md'
 for required_file in $required_files; do
     [ -s "$required_file" ] || {
         printf 'Missing or empty required documentation: %s\n' "$required_file" >&2
@@ -30,6 +30,16 @@ done
 
 grep -Fq '## English' README.md
 grep -Fq 'README.md' CONTRIBUTING.md
+
+# Phase 15 is a safety boundary, not a release claim. Keep the authorization
+# gate matrix and truthful runtime status present in the checked-in record.
+phase15_file='docs/PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md'
+for phase15_token in 'Authorization gate matrix' 'Implementation status: BLOCKED' 'runtime state remains `UNAVAILABLE`'; do
+    grep -Fq "$phase15_token" "$phase15_file" || {
+        printf 'Missing Phase 15 readiness safeguard in %s: %s\n' "$phase15_file" "$phase15_token" >&2
+        exit 1
+    }
+done
 
 # Every local Markdown link in a Markdown document must name an existing file.
 for markdown_file in README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md docs/*.md; do
