@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — Phase 18 (active observability blocked)
+
+- Recorded the per-capability Phase 18 acceptance contract for connectivity,
+  public-IP, DNS/application-flow, lifecycle, and quality work, including
+  data minimization, evidence, bounds, failure, cancellation, rollback, and
+  resource-measurement requirements.
+- Preserved all active-worker gates: Phase 17 has no relevant traffic-evidence
+  PASS, so no worker was enabled and no DNS/HTTP/ICMP traffic, capture, or
+  lifecycle transition was generated.
+- Extended documentation regression checks to preserve the Phase 17
+  prerequisite and no-active-worker boundary.
+
 ## Unreleased — Phase 17 (controlled macOS traffic evidence blocked)
 
 - Recorded the mandatory traffic-enforcement matrix as `BLOCKED` with no

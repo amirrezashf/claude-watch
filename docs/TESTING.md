@@ -24,6 +24,7 @@ All tests must be deterministic and non-destructive. They must not start the int
 | macOS | Phase 06 read-only capability inspection | OS/architecture, installed command paths, PF permission boundary, system-extension inventory, application-firewall state | PASS as observation only — macOS 27.2.1/arm64; no privilege or configuration was changed |
 | macOS | Phase 07 live enforcement test | Per-app/tunnel enforcement, existing flows, crash/recovery | NOT RUN — native delivery is cancelled for the current scope; no adapter or isolated test environment exists |
 | macOS | Phase 17 controlled traffic-enforcement matrix | IPv4/IPv6 TCP/UDP/QUIC, DNS/proxy/delegation, lifecycle/failure, existing-flow, and non-interference evidence | BLOCKED — no signed adapter, entitlement, approved isolated lab, owned fixture/endpoints, policy receipt, or capture/receiver evidence; see [Phase 17](PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md) |
+| macOS | Phase 18 active-observability and lifecycle live matrix | Route refusal/dispatch, public-IP, DNS/application-flow, lifecycle transitions, ICMP quality, cancellation, resource limits, and cleanup | BLOCKED — Phase 17 has no relevant PASS; no worker was enabled and no live traffic/capture was performed; see [Phase 18](PHASE_18_ACTIVE_OBSERVABILITY_AND_FULL_LIFECYCLE_VALIDATION.md) |
 | Windows | Phase 07 capability and traffic validation | WFP/BFE, privileges, filters, IPv4/IPv6 TCP/UDP, existing flows, recovery | BLOCKED — Windows execution is outside the authorized scope and no native WFP adapter has been validated |
 
 The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evidence for Intel macOS or Windows. GitHub-hosted CI runs a newer Bash on Linux and does not replace this macOS Bash 3.2 evidence.
@@ -68,6 +69,10 @@ The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evide
   binary, and the presence of the Phase 09 record. It does not prove isolation
   or endpoint ownership, and never captures, resolves, transmits, starts a
   container, or changes host networking.
+- Phase 18 did not execute a live worker because Phase 17 remains blocked. Its
+  capability matrix and live-lab requirements are a planning/validation record,
+  not evidence of endpoint review, protected-path dispatch, lifecycle coverage,
+  resource behaviour, or traffic protection.
 
 No third-party test framework is a runtime dependency. Pester and PSScriptAnalyzer may be used in a future Windows validation environment; Windows execution and validation remain outside the authorized scope and are not claimed here.
 

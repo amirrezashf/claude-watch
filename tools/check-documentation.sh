@@ -8,7 +8,7 @@ set -eu
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ROOT_DIR"
 
-required_files='README.md CHANGELOG.md AGENTS.md CONTRIBUTING.md SECURITY.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/TESTING.md docs/CONFIGURATION.md docs/INSTALLATION.md docs/USER_GUIDE.md docs/TROUBLESHOOTING.md docs/COMPATIBILITY.md docs/ROADMAP.md docs/RELEASE.md docs/UPSTREAM_SYNC.md docs/PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md docs/PHASE_16_MACOS_ENFORCEMENT_REFERENCE_MODEL.md docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md'
+required_files='README.md CHANGELOG.md AGENTS.md CONTRIBUTING.md SECURITY.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/TESTING.md docs/CONFIGURATION.md docs/INSTALLATION.md docs/USER_GUIDE.md docs/TROUBLESHOOTING.md docs/COMPATIBILITY.md docs/ROADMAP.md docs/RELEASE.md docs/UPSTREAM_SYNC.md docs/PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md docs/PHASE_16_MACOS_ENFORCEMENT_REFERENCE_MODEL.md docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md docs/PHASE_18_ACTIVE_OBSERVABILITY_AND_FULL_LIFECYCLE_VALIDATION.md'
 for required_file in $required_files; do
     [ -s "$required_file" ] || {
         printf 'Missing or empty required documentation: %s\n' "$required_file" >&2
@@ -46,6 +46,16 @@ phase17_file='docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md'
 for phase17_token in '**BLOCKED.**' 'Supported protected configurations: none.' 'runtime protection status remains `UNAVAILABLE`'; do
     grep -Fq "$phase17_token" "$phase17_file" || {
         printf 'Missing Phase 17 traffic-evidence safeguard in %s: %s\n' "$phase17_file" "$phase17_token" >&2
+        exit 1
+    }
+done
+
+# Phase 18 cannot turn capability gates into a route-only exception. Preserve
+# the Phase 17 prerequisite and the no-active-worker boundary.
+phase18_file='docs/PHASE_18_ACTIVE_OBSERVABILITY_AND_FULL_LIFECYCLE_VALIDATION.md'
+for phase18_token in '**BLOCKED.**' 'Phase 17 `PASS`' 'No worker was enabled or changed in this phase.'; do
+    grep -Fq "$phase18_token" "$phase18_file" || {
+        printf 'Missing Phase 18 observability safeguard in %s: %s\n' "$phase18_file" "$phase18_token" >&2
         exit 1
     }
 done
