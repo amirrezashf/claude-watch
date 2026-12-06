@@ -42,6 +42,15 @@ installation/update/recovery/removal evidence, or provenance attestation. It
 does not authorize packaging or publication; see
 [Phase 20](PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md).
 
+Phase 21 independently audited the published candidate
+`c014dd3db03bc44ecee5b19fc41bb3f30dd9f7e5`. Its exact Compatibility run
+passed, but that portable CI result does not close the macOS gates. The final
+macOS verdict remains **NOT READY**: `main` is not branch-protected, no
+independent final security review or code-scanning analysis exists, and every
+functional, compatibility, soak, artifact, and recovery gate recorded in
+Phases 15–20 remains blocked. No release authorization exists; see
+[Phase 21](PHASE_21_FINAL_MACOS_RELEASE_GATE.md).
+
 ## Before a release
 
 1. Obtain explicit approval for the exact SemVer and distribution channel.
@@ -109,6 +118,8 @@ Phase 17 traffic matrix را اجرا نکرده است: adapter امضاشده/
 Phase 19 فقط بررسی‌های deterministic امن را در macOS 27.2.1/arm64 تکرار و یک omission از suiteهای قابل‌حمل CI را رفع کرده است. monitor، VPN، traffic test، baseline عملکرد، soak بیست‌وچهارساعته، اعتبارسنجی Intel یا independent external security review اجرا نشده است؛ verdict انتشار macOS همچنان **NOT READY** است. [Phase 19](PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md) را ببینید.
 
 Phase 20 فقط preflight توزیع را ثبت کرده است. فازهای ۱۷ تا ۱۹ همچنان مسدود هستند و approval نسخه/channel، identity امضا، entitlement production، artifact، نتیجهٔ notarization، evidence نصب/update/recovery/removal در حساب ایزوله یا provenance attestation وجود ندارد. این مرحله packaging یا publication را مجاز نمی‌کند؛ [Phase 20](PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md) را ببینید.
+
+فاز ۲۱ candidate منتشرشدهٔ `c014dd3db03bc44ecee5b19fc41bb3f30dd9f7e5` را مستقل بررسی کرده است. Compatibility run همان SHA موفق بود، اما این CI قابل‌حمل gateهای macOS را نمی‌بندد. verdict نهایی macOS همچنان **NOT READY** است: `main` branch protection ندارد، independent final security review یا code-scanning analysis وجود ندارد و همهٔ gateهای عملکرد، سازگاری، soak، artifact و recovery ثبت‌شده در فازهای ۱۵ تا ۲۰ مسدودند. هیچ مجوز انتشار وجود ندارد؛ [Phase 21](PHASE_21_FINAL_MACOS_RELEASE_GATE.md) را ببینید.
 
 ### فرایند انتشار
 

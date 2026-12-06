@@ -8,7 +8,7 @@ set -eu
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ROOT_DIR"
 
-required_files='README.md CHANGELOG.md AGENTS.md CONTRIBUTING.md SECURITY.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/TESTING.md docs/CONFIGURATION.md docs/INSTALLATION.md docs/USER_GUIDE.md docs/TROUBLESHOOTING.md docs/COMPATIBILITY.md docs/ROADMAP.md docs/RELEASE.md docs/UPSTREAM_SYNC.md docs/PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md docs/PHASE_16_MACOS_ENFORCEMENT_REFERENCE_MODEL.md docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md docs/PHASE_18_ACTIVE_OBSERVABILITY_AND_FULL_LIFECYCLE_VALIDATION.md docs/PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md docs/PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md'
+required_files='README.md CHANGELOG.md AGENTS.md CONTRIBUTING.md SECURITY.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/TESTING.md docs/CONFIGURATION.md docs/INSTALLATION.md docs/USER_GUIDE.md docs/TROUBLESHOOTING.md docs/COMPATIBILITY.md docs/ROADMAP.md docs/RELEASE.md docs/UPSTREAM_SYNC.md docs/PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md docs/PHASE_16_MACOS_ENFORCEMENT_REFERENCE_MODEL.md docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md docs/PHASE_18_ACTIVE_OBSERVABILITY_AND_FULL_LIFECYCLE_VALIDATION.md docs/PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md docs/PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md docs/PHASE_21_FINAL_MACOS_RELEASE_GATE.md'
 for required_file in $required_files; do
     [ -s "$required_file" ] || {
         printf 'Missing or empty required documentation: %s\n' "$required_file" >&2
@@ -78,6 +78,16 @@ phase20_file='docs/PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMO
 for phase20_token in '**BLOCKED.**' 'No artifact was created, signed, notarized, stapled, uploaded, or published.' 'No source checkout fixture is counted as artifact validation.' 'All Phase 20 artifact-dependent acceptance criteria are **UNMET**'; do
     grep -Fq "$phase20_token" "$phase20_file" || {
         printf 'Missing Phase 20 distribution safeguard in %s: %s\n' "$phase20_file" "$phase20_token" >&2
+        exit 1
+    }
+done
+
+# Phase 21 is fail-closed: a successful portable suite or a clean source tree
+# cannot become release authorization or macOS support without every prior gate.
+phase21_file='docs/PHASE_21_FINAL_MACOS_RELEASE_GATE.md'
+for phase21_token in '**NOT READY.**' 'Publication authorization: absent.' 'Supported macOS release set: none.' 'Windows remains outside this release decision.'; do
+    grep -Fq "$phase21_token" "$phase21_file" || {
+        printf 'Missing Phase 21 final-release safeguard in %s: %s\n' "$phase21_file" "$phase21_token" >&2
         exit 1
     }
 done

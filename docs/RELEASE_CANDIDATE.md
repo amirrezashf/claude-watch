@@ -32,6 +32,14 @@ candidate approval exists, and no signing identity, production entitlement,
 artifact, notarization result, isolated-account test, or provenance evidence
 exists. See [Phase 20](PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md).
 
+Phase 21 independently audited the current published candidate
+`c014dd3db03bc44ecee5b19fc41bb3f30dd9f7e5`; its exact Compatibility run
+47643944986 passed. This only confirms the portable fixture scope. The macOS
+verdict remains **NOT READY** because every functional/distribution gate above
+is unmet, `main` is not branch-protected, code-scanning analysis is absent,
+and no independent final security review or publication authorization exists.
+See [Phase 21](PHASE_21_FINAL_MACOS_RELEASE_GATE.md).
+
 ## Reproducible source-artifact procedure
 
 After a reviewed commit and explicit release authorization, use a clean clone

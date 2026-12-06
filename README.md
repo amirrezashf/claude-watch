@@ -218,6 +218,7 @@ and separately gated. CI does not replace macOS or Windows validation. See [Test
 | macOS traffic-enforcement evidence boundary | [Phase 17](docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md) |
 | macOS compatibility, reliability, performance, and security evidence | [Phase 19](docs/PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md) |
 | macOS distribution, installation, update, recovery, and removal preflight | [Phase 20](docs/PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md) |
+| Final macOS release decision and publication boundary | [Phase 21](docs/PHASE_21_FINAL_MACOS_RELEASE_GATE.md) |
 | Contribution, roadmap, and upstream decision | [Contributing](CONTRIBUTING.md), [Roadmap](docs/ROADMAP.md), [Upstream synchronization](docs/UPSTREAM_SYNC.md) |
 
 ## Releases, roadmap, license, and attribution
@@ -229,7 +230,8 @@ validation. Phase 20 also confirms there is no approved distribution channel,
 signing identity, artifact, notarization, or isolated-account artifact
 validation. Do not create a tag or GitHub Release without explicit approval.
 See [Release](docs/RELEASE.md), [release-candidate record](docs/RELEASE_CANDIDATE.md),
-and [Roadmap](docs/ROADMAP.md).
+[Phase 21 final gate](docs/PHASE_21_FINAL_MACOS_RELEASE_GATE.md), and
+[Roadmap](docs/ROADMAP.md).
 
 Claude Watch is licensed under the [MIT License](LICENSE). This fork preserves
 the original project and contributor attribution. Its verified upstream
@@ -360,6 +362,7 @@ workflow سازگاری، syntax قابل‌حمل Bash، fixtureهای core/lau
 | مرز شواهد اعمال ترافیک macOS | [Phase 17](docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md) |
 | شواهد سازگاری، پایداری، عملکرد و امنیت macOS | [Phase 19](docs/PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md) |
 | preflight توزیع، نصب، update، recovery و حذف macOS | [Phase 20](docs/PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md) |
+| تصمیم نهایی انتشار macOS و مرز publication | [Phase 21](docs/PHASE_21_FINAL_MACOS_RELEASE_GATE.md) |
 | مشارکت، roadmap و upstream | [Contributing](CONTRIBUTING.md)، [Roadmap](docs/ROADMAP.md)، [Upstream synchronization](docs/UPSTREAM_SYNC.md) |
 
 Claude Watch تحت [MIT License](LICENSE) منتشر می‌شود. این فورک attribution پروژه و contributorهای اصلی را حفظ می‌کند.

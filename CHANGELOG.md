@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — Phase 21 (final macOS release gate: NOT READY)
+
+- Independently audited the exact published `main` candidate, its portable CI
+  run, remotes, tags, releases, documentation, phase evidence, security-alert
+  metadata, artifact inventory, and publication authority. The macOS verdict
+  remains fail-closed `NOT READY`; no tag, release, artifact, or publication
+  action was performed.
+- Added a complete release-claim traceability matrix with a reproducible
+  evidence boundary, specific remediation owners/phases, compatibility limits,
+  branch-governance finding, and post-approval publication/rollback boundary.
+- Extended documentation regression checks so a clean candidate or passing
+  portable suite cannot be represented as publication authorization or macOS
+  release readiness.
+
 ## Unreleased — Phase 20 (macOS distribution evidence blocked)
 
 - Added an auditable distribution preflight that records the inspected source,
