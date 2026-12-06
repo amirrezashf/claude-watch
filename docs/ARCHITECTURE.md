@@ -187,6 +187,27 @@ restrictive and truthful. Only exact adapter-owned configuration is eligible
 for enumeration or removal; PF, firewall/VPN changes, and foreign extensions
 are outside its authority.
 
+## Phase 16 deterministic adapter reference model
+
+Phase 16 adds an unprivileged, Bash 3.2-compatible reference model for the
+future adapter's versioned request envelope and lifecycle. It validates the
+`cw-enforcement-v1` schema, monotonic revisions and generations, separate
+policy/request nonces, a synthetic authenticated-caller binding, bounded
+monotonic deadlines, exact request matching, and
+complete owned-policy enumeration before its **test-only** model can enter
+`ENFORCED`. Replay, stale revision, expired request, partial/foreign
+enumeration, tunnel replacement, ambiguous cleanup, and a caller that fails
+the future native authentication check remain restrictive. Its receipt model
+retains only a nonce prefix and fixed reason code.
+
+This is neither authenticated IPC nor a native adapter: it does not identify a
+caller, mutate policy, persist state, install an extension, or change the
+monitor. The running product remains `protection = UNAVAILABLE`; only the
+signed, entitled adapter and isolated-lab traffic evidence specified in Phase
+15 can make a real enforcement result truthful.
+See the [Phase 16 reference-model record](PHASE_16_MACOS_ENFORCEMENT_REFERENCE_MODEL.md)
+for its precise scope and remaining gates.
+
 ---
 
 <div dir="rtl">

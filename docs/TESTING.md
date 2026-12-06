@@ -12,7 +12,7 @@ All tests must be deterministic and non-destructive. They must not start the int
 | macOS | `bash -n ./lib/claude-watch-core.sh` | Bash syntax | PASS locally |
 | macOS | `bash -n ./claude-watch.sh` | Bash entry-point syntax | PASS locally |
 | macOS | `bash -n ./lib/claude-watch-launcher.sh && bash ./tests/bash/test-launcher.sh` | Phase 12 launcher contract: canonical remote, `main`, tracked entry points, dirty-worktree preservation, detached-HEAD and unexpected-origin rejection, SHA format, symlink rejection, update lock, exact revision match, fast-forward, recovery ref, and lock cleanup | PASS locally (Phase 12); no launcher, network fetch, or monitor execution |
-| macOS | `bash ./tests/bash/test-core.sh` | Fixture parsing, identity selection, mocked termination, freshness/generation guards, route-interface correlation, Phase 05 classifications, explicit Phase 07 enforcement-unavailable state, Phase 08 IPv4/IPv6 validation, Phase 09 DNS evidence models, Phase 10 lifecycle transitions, and Phase 11 quality calculations/gate | PASS locally (Phase 11); no ICMP/DNS traffic |
+| macOS | `bash ./tests/bash/test-core.sh` | Fixture parsing, identity selection, mocked termination, freshness/generation guards, route-interface correlation, Phase 05 classifications, explicit Phase 07 enforcement-unavailable state, Phase 08 IPv4/IPv6 validation, Phase 09 DNS evidence models, Phase 10 lifecycle transitions, Phase 11 quality calculations/gate, and the Phase 16 adapter reference model | PASS locally; no ICMP/DNS traffic |
 | macOS | `bash ./tests/bash/test-enforcement-readiness.sh` | Read-only Phase 07 prerequisite preflight and its conservative blocked result | PASS locally (Phase 07) |
 | macOS | `bash ./tests/bash/test-phase09-lab-readiness.sh` | Phase 09 isolated-lab preflight fixture; explicit operator attestation, distinct interfaces, owned endpoint labels, and no-capture boundary | PASS locally (Phase 09) |
 | macOS | `bash ./claude-watch.sh --self-test` | Deterministic time-zone, verified-routing policy/scheduler, and enforcement-unavailable logic | PASS locally (Phase 07) |
@@ -50,6 +50,14 @@ The macOS local evidence is macOS 27.2.1/arm64 with Bash 3.2.57. It is not evide
   or a VPN protects Claude Watch. Live rule/extension/helper installation and
   packet testing were not run and require a separately authorized isolated
   environment.
+- Phase 16 adds a pure reference-model regression for versioned request
+  validation, synthetic caller binding, nonces, revisions, generations,
+  bounded-deadline expiry, ownership mismatch, partial installation, tunnel
+  invalidation, exact withdrawal, and redacted receipt shape. It does not
+  create authenticated IPC, validate a signing identity, install a System
+  Extension, enumerate a host policy object, or demonstrate traffic
+  enforcement. Its `ENFORCED` value is confined to the deterministic model;
+  the monitor remains `UNAVAILABLE`.
 - `tools/check-macos-enforcement-readiness.sh` checks only local tool and
   repository prerequisites. Its Bash fixture test never reads Apple account or
   Keychain data and never invokes a Network Extension, firewall, VPN, route,

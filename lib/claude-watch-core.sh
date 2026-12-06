@@ -1002,6 +1002,203 @@ claude_watch_enforcement_transition() {
     esac
 }
 
+# Phase 16 keeps an executable reference model for the adapter protocol in
+# this unprivileged Bash library. It is not IPC, does not authenticate a
+# caller, and is never called by either monitor.
+# record: state|revision|policy-nonce|generation|request-nonce|deadline-ms
+claude_watch_enforcement_protocol_version_is_valid() {
+    [[ "$1" == cw-enforcement-v1 ]]
+}
+
+claude_watch_enforcement_model_caller_binding_is_valid() {
+    # This token stands in for the future native audit-token/code-signing
+    # check. It is intentionally not an authentication mechanism in Bash.
+    [[ "$1" == authenticated-host ]]
+}
+
+claude_watch_enforcement_model_request_window_is_valid() {
+    local now="$1" deadline="$2"
+
+    claude_watch_network_nonnegative_integer "$now" &&
+        claude_watch_network_nonnegative_integer "$deadline" &&
+        (( deadline > now && deadline - now <= 30000 ))
+}
+
+claude_watch_enforcement_model_state_is_valid() {
+    local record="$1"
+    local state revision policy_nonce generation request_nonce deadline extra
+
+    IFS='|' read -r state revision policy_nonce generation request_nonce deadline extra <<EOF
+$record
+EOF
+    [[ -z "$extra" ]] || return 1
+    case "$state" in
+        UNAVAILABLE|READY|INSTALLING|ENFORCED|DEGRADED|PARTIAL|WITHDRAWN|ERROR) ;;
+        *) return 1 ;;
+    esac
+    claude_watch_network_nonnegative_integer "$revision" || return 1
+    claude_watch_network_nonnegative_integer "$generation" || return 1
+    claude_watch_network_nonnegative_integer "$deadline" || return 1
+    if [[ "$revision" == 0 ]]; then
+        [[ "$policy_nonce" == - && "$request_nonce" == - && "$generation" == 0 && "$deadline" == 0 ]]
+        return
+    fi
+    claude_watch_enforcement_nonce_is_valid "$policy_nonce" &&
+        claude_watch_enforcement_nonce_is_valid "$request_nonce"
+}
+
+claude_watch_enforcement_model_new() {
+    printf 'UNAVAILABLE|0|-|0|-|0'
+}
+
+# Discovery is a pure protocol fixture. It never observes the host, entitlement,
+# extension, or signing state.
+claude_watch_enforcement_model_discover() {
+    local protocol_version="$1" caller_binding="$2" capability="$3"
+
+    claude_watch_enforcement_protocol_version_is_valid "$protocol_version" || { printf 'UNAVAILABLE|UNSUPPORTED_PROTOCOL_VERSION'; return; }
+    claude_watch_enforcement_model_caller_binding_is_valid "$caller_binding" || { printf 'UNAVAILABLE|UNTRUSTED_CLIENT'; return; }
+    case "$capability" in
+        ready) printf 'READY|cw-enforcement-v1' ;;
+        missing-entitlement|not-installed|unsupported) printf 'UNAVAILABLE|%s' "$capability" ;;
+        *) printf 'UNAVAILABLE|INVALID_CAPABILITY_EVIDENCE' ;;
+    esac
+}
+
+# The returned READY record is an in-memory test model, never a capability
+# observation or an authorization to pass traffic.
+claude_watch_enforcement_model_prepare() {
+    local record="$1" protocol_version="$2" caller_binding="$3" policy="$4"
+    local request_nonce="$5" now="$6" deadline="$7"
+    local state revision policy_nonce generation active_request_nonce active_deadline
+    local policy_state policy_revision new_policy_nonce tunnel coverage protocols policy_generation
+
+    claude_watch_enforcement_model_state_is_valid "$record" || { printf 'rejected|INVALID_MODEL_STATE'; return; }
+    claude_watch_enforcement_protocol_version_is_valid "$protocol_version" || { printf 'rejected|UNSUPPORTED_PROTOCOL_VERSION'; return; }
+    claude_watch_enforcement_model_caller_binding_is_valid "$caller_binding" || { printf 'rejected|UNTRUSTED_CLIENT'; return; }
+    claude_watch_enforcement_policy_is_valid "$policy" || { printf 'rejected|MALFORMED_POLICY'; return; }
+    claude_watch_enforcement_nonce_is_valid "$request_nonce" || { printf 'rejected|INVALID_REQUEST_NONCE'; return; }
+    claude_watch_enforcement_model_request_window_is_valid "$now" "$deadline" || { printf 'rejected|INVALID_OR_EXPIRED_DEADLINE'; return; }
+
+    IFS='|' read -r state revision policy_nonce generation active_request_nonce active_deadline <<EOF
+$record
+EOF
+    IFS='|' read -r policy_state policy_revision new_policy_nonce tunnel coverage protocols policy_generation <<EOF
+$policy
+EOF
+    [[ "$state" != INSTALLING && "$state" != ENFORCED ]] || { printf 'rejected|CONFLICTING_REQUEST'; return; }
+    [[ "$request_nonce" != "$new_policy_nonce" ]] || { printf 'rejected|NONCE_REUSE'; return; }
+    (( policy_revision > revision )) || { printf 'rejected|STALE_REVISION'; return; }
+    (( policy_generation >= generation )) || { printf 'rejected|STALE_GENERATION'; return; }
+    [[ "$new_policy_nonce" != "$policy_nonce" && "$request_nonce" != "$active_request_nonce" ]] || { printf 'rejected|REPLAYED_NONCE'; return; }
+
+    printf 'READY|%s|%s|%s|%s|%s' "$policy_revision" "$new_policy_nonce" "$policy_generation" "$request_nonce" "$deadline"
+}
+
+# Installation and verification have separate transitions. The coverage
+# argument models the adapter's own exact-owned-policy enumeration.
+claude_watch_enforcement_model_install() {
+    local record="$1" expected_revision="$2" expected_policy_nonce="$3"
+    local caller_binding="$4" request_nonce="$5" now="$6" coverage="$7"
+    local state revision policy_nonce generation active_request_nonce deadline
+
+    claude_watch_enforcement_model_state_is_valid "$record" || { printf 'rejected|INVALID_MODEL_STATE'; return; }
+    claude_watch_enforcement_model_caller_binding_is_valid "$caller_binding" || { printf 'rejected|UNTRUSTED_CLIENT'; return; }
+    claude_watch_network_nonnegative_integer "$now" || { printf 'rejected|INVALID_TIME'; return; }
+    IFS='|' read -r state revision policy_nonce generation active_request_nonce deadline <<EOF
+$record
+EOF
+    [[ "$state" == READY ]] || { printf 'rejected|INSTALL_NOT_PREPARED'; return; }
+    [[ "$expected_revision" == "$revision" && "$expected_policy_nonce" == "$policy_nonce" && "$request_nonce" == "$active_request_nonce" ]] || { printf 'rejected|REQUEST_MISMATCH'; return; }
+    (( now <= deadline )) || { printf 'rejected|EXPIRED_REQUEST'; return; }
+    case "$coverage" in
+        complete) printf 'INSTALLING|%s|%s|%s|%s|%s' "$revision" "$policy_nonce" "$generation" "$active_request_nonce" "$deadline" ;;
+        partial|foreign-or-unknown) printf 'PARTIAL|%s|%s|%s|%s|%s' "$revision" "$policy_nonce" "$generation" "$active_request_nonce" "$deadline" ;;
+        *) printf 'rejected|INVALID_OWNERSHIP_EVIDENCE' ;;
+    esac
+}
+
+claude_watch_enforcement_model_verify() {
+    local record="$1" expected_revision="$2" expected_policy_nonce="$3"
+    local caller_binding="$4" request_nonce="$5" now="$6" coverage="$7"
+    local state revision policy_nonce generation active_request_nonce deadline
+
+    claude_watch_enforcement_model_state_is_valid "$record" || { printf 'rejected|INVALID_MODEL_STATE'; return; }
+    claude_watch_enforcement_model_caller_binding_is_valid "$caller_binding" || { printf 'rejected|UNTRUSTED_CLIENT'; return; }
+    claude_watch_network_nonnegative_integer "$now" || { printf 'rejected|INVALID_TIME'; return; }
+    IFS='|' read -r state revision policy_nonce generation active_request_nonce deadline <<EOF
+$record
+EOF
+    [[ "$state" == INSTALLING ]] || { printf 'rejected|VERIFY_NOT_INSTALLING'; return; }
+    [[ "$expected_revision" == "$revision" && "$expected_policy_nonce" == "$policy_nonce" && "$request_nonce" == "$active_request_nonce" ]] || { printf 'rejected|REQUEST_MISMATCH'; return; }
+    (( now <= deadline )) || { printf 'rejected|EXPIRED_REQUEST'; return; }
+    case "$coverage" in
+        complete) printf 'ENFORCED|%s|%s|%s|%s|%s' "$revision" "$policy_nonce" "$generation" "$active_request_nonce" "$deadline" ;;
+        partial|foreign-or-unknown) printf 'PARTIAL|%s|%s|%s|%s|%s' "$revision" "$policy_nonce" "$generation" "$active_request_nonce" "$deadline" ;;
+        *) printf 'rejected|INVALID_OWNERSHIP_EVIDENCE' ;;
+    esac
+}
+
+# Withdrawal is exact-ownership only. A failed or ambiguous enumeration is
+# observable as ERROR and deliberately leaves recovery to a reviewed native path.
+claude_watch_enforcement_model_withdraw() {
+    local record="$1" expected_revision="$2" expected_policy_nonce="$3" caller_binding="$4" ownership="$5"
+    local state revision policy_nonce generation request_nonce deadline
+
+    claude_watch_enforcement_model_state_is_valid "$record" || { printf 'rejected|INVALID_MODEL_STATE'; return; }
+    claude_watch_enforcement_model_caller_binding_is_valid "$caller_binding" || { printf 'rejected|UNTRUSTED_CLIENT'; return; }
+    IFS='|' read -r state revision policy_nonce generation request_nonce deadline <<EOF
+$record
+EOF
+    case "$state" in
+        INSTALLING|ENFORCED|DEGRADED|PARTIAL|ERROR) ;;
+        *) printf 'rejected|WITHDRAW_NOT_ALLOWED'; return ;;
+    esac
+    [[ "$expected_revision" == "$revision" && "$expected_policy_nonce" == "$policy_nonce" ]] || { printf 'rejected|OWNERSHIP_MISMATCH'; return; }
+    case "$ownership" in
+        exact-owned-none) printf 'WITHDRAWN|%s|%s|%s|%s|%s' "$revision" "$policy_nonce" "$generation" "$request_nonce" "$deadline" ;;
+        owned-remain|foreign-or-unknown) printf 'ERROR|%s|%s|%s|%s|%s' "$revision" "$policy_nonce" "$generation" "$request_nonce" "$deadline" ;;
+        *) printf 'rejected|INVALID_OWNERSHIP_EVIDENCE' ;;
+    esac
+}
+
+claude_watch_enforcement_model_invalidate() {
+    local record="$1" reason="$2"
+    local state revision policy_nonce generation request_nonce deadline
+
+    claude_watch_enforcement_model_state_is_valid "$record" || return 1
+    case "$reason" in
+        tunnel-lost|tunnel-replaced|adapter-crashed|monitor-exited|sleep-wake|consent-revoked) ;;
+        *) return 1 ;;
+    esac
+    IFS='|' read -r state revision policy_nonce generation request_nonce deadline <<EOF
+$record
+EOF
+    case "$state" in
+        READY|INSTALLING|ENFORCED) printf 'DEGRADED|%s|%s|%s|%s|%s' "$revision" "$policy_nonce" "$generation" "$request_nonce" "$deadline" ;;
+        *) printf '%s' "$record" ;;
+    esac
+}
+
+# Receipts deliberately carry only state, revision, a nonce prefix, and a
+# fixed reason code. They model redacted local logging without retaining a raw
+# request, source identity, tunnel name, address, or full nonce.
+claude_watch_enforcement_model_redacted_receipt() {
+    local record="$1" reason="$2"
+    local state revision policy_nonce generation request_nonce deadline
+
+    claude_watch_enforcement_model_state_is_valid "$record" || return 1
+    [[ "$reason" =~ ^[A-Z0-9_-]{1,48}$ ]] || return 1
+    IFS='|' read -r state revision policy_nonce generation request_nonce deadline <<EOF
+$record
+EOF
+    if [[ "$policy_nonce" == - ]]; then
+        printf 'cw-enforcement-v1|%s|%s|-|%s' "$state" "$revision" "$reason"
+    else
+        printf 'cw-enforcement-v1|%s|%s|%s|%s' "$state" "$revision" "${policy_nonce:0:12}" "$reason"
+    fi
+}
+
 # Diagnostic scheduling is a deterministic state machine.  Phase 03 does not
 # launch diagnostic workers or probes; later phases must use this contract so a
 # single bounded worker cannot delay the synchronous safety observation.

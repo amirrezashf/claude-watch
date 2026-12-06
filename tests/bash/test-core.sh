@@ -219,6 +219,49 @@ assert_equals 'DEGRADED' "$(claude_watch_enforcement_transition ENFORCED tunnel-
 assert_equals 'WITHDRAWN' "$(claude_watch_enforcement_transition INSTALLING withdraw-verified)" 'verified withdrawal reaches withdrawn model state'
 assert_fails 'invalid enforcement lifecycle transition is rejected' claude_watch_enforcement_transition READY install-verified
 
+# Phase 16 reference-model fixtures validate a versioned request envelope,
+# strict nonce/revision/generation handling, exact ownership, and restrictive
+# lifecycle changes. They do not create IPC, authenticate a client, install a
+# system extension, or change the monitor's UNAVAILABLE runtime state.
+request_nonce='fedcba9876543210fedcba9876543210'
+model_state=$(claude_watch_enforcement_model_new)
+assert_equals 'UNAVAILABLE|0|-|0|-|0' "$model_state" 'enforcement reference model starts unavailable'
+assert_equals 'UNAVAILABLE|UNTRUSTED_CLIENT' "$(claude_watch_enforcement_model_discover cw-enforcement-v1 untrusted ready)" 'discovery rejects an untrusted synthetic caller'
+assert_equals 'UNAVAILABLE|missing-entitlement' "$(claude_watch_enforcement_model_discover cw-enforcement-v1 authenticated-host missing-entitlement)" 'discovery preserves unavailable entitlement state'
+assert_equals 'READY|cw-enforcement-v1' "$(claude_watch_enforcement_model_discover cw-enforcement-v1 authenticated-host ready)" 'discovery fixture advertises only the supported schema'
+model_state=$(claude_watch_enforcement_model_prepare "$model_state" cw-enforcement-v1 authenticated-host "$prepared_policy" "$request_nonce" 100 200)
+assert_equals "READY|12|$policy_nonce|7|$request_nonce|200" "$model_state" 'versioned request prepares an exact policy revision'
+assert_equals 'rejected|UNTRUSTED_CLIENT' "$(claude_watch_enforcement_model_prepare "$(claude_watch_enforcement_model_new)" cw-enforcement-v1 untrusted "$prepared_policy" "$request_nonce" 100 200)" 'prepare rejects an untrusted synthetic caller'
+assert_equals 'rejected|NONCE_REUSE' "$(claude_watch_enforcement_model_prepare "$(claude_watch_enforcement_model_new)" cw-enforcement-v1 authenticated-host "$prepared_policy" "$policy_nonce" 100 200)" 'request and policy nonces must be distinct'
+assert_equals 'rejected|STALE_REVISION' "$(claude_watch_enforcement_model_prepare "$model_state" cw-enforcement-v1 authenticated-host "$prepared_policy" '11111111111111111111111111111111' 100 200)" 'repeated policy revision is rejected'
+assert_equals 'rejected|UNSUPPORTED_PROTOCOL_VERSION' "$(claude_watch_enforcement_model_prepare "$model_state" cw-enforcement-v2 authenticated-host "$prepared_policy" '11111111111111111111111111111111' 100 200)" 'unknown protocol version is rejected'
+assert_equals 'rejected|INVALID_OR_EXPIRED_DEADLINE' "$(claude_watch_enforcement_model_prepare "$model_state" cw-enforcement-v1 authenticated-host "$prepared_policy" '11111111111111111111111111111111' 200 200)" 'expired request is rejected'
+assert_equals 'rejected|INVALID_OR_EXPIRED_DEADLINE' "$(claude_watch_enforcement_model_prepare "$model_state" cw-enforcement-v1 authenticated-host "$prepared_policy" '11111111111111111111111111111111' 100 30101)" 'unbounded request window is rejected'
+next_policy='prepared|13|11111111111111111111111111111111|utun3|ipv4-ipv6|tcp-udp|7'
+assert_equals 'rejected|REPLAYED_NONCE' "$(claude_watch_enforcement_model_prepare "$model_state" cw-enforcement-v1 authenticated-host "$next_policy" "$request_nonce" 100 200)" 'replayed request nonce is rejected'
+stale_generation_policy='prepared|13|11111111111111111111111111111111|utun3|ipv4-ipv6|tcp-udp|6'
+assert_equals 'rejected|STALE_GENERATION' "$(claude_watch_enforcement_model_prepare "$model_state" cw-enforcement-v1 authenticated-host "$stale_generation_policy" '22222222222222222222222222222222' 100 200)" 'older lifecycle generation is rejected'
+assert_equals 'rejected|UNTRUSTED_CLIENT' "$(claude_watch_enforcement_model_install "$model_state" 12 "$policy_nonce" untrusted "$request_nonce" 120 complete)" 'install rejects an untrusted synthetic caller'
+model_state=$(claude_watch_enforcement_model_install "$model_state" 12 "$policy_nonce" authenticated-host "$request_nonce" 120 complete)
+assert_equals "INSTALLING|12|$policy_nonce|7|$request_nonce|200" "$model_state" 'complete owned install remains unverified'
+assert_equals 'rejected|INSTALL_NOT_PREPARED' "$(claude_watch_enforcement_model_install "$model_state" 12 "$policy_nonce" authenticated-host "$request_nonce" 121 complete)" 'second install cannot bypass serialized state'
+assert_equals 'rejected|REQUEST_MISMATCH' "$(claude_watch_enforcement_model_verify "$model_state" 12 "$policy_nonce" authenticated-host '11111111111111111111111111111111' 130 complete)" 'replayed or substituted verify nonce is rejected'
+model_state=$(claude_watch_enforcement_model_verify "$model_state" 12 "$policy_nonce" authenticated-host "$request_nonce" 130 complete)
+assert_equals "ENFORCED|12|$policy_nonce|7|$request_nonce|200" "$model_state" 'model requires exact complete ownership before enforced state'
+model_state=$(claude_watch_enforcement_model_invalidate "$model_state" tunnel-replaced)
+assert_equals "DEGRADED|12|$policy_nonce|7|$request_nonce|200" "$model_state" 'tunnel replacement makes the reference model restrictive'
+for model_failure_reason in tunnel-lost adapter-crashed monitor-exited sleep-wake consent-revoked; do
+    assert_equals DEGRADED "$(claude_watch_enforcement_model_invalidate "ENFORCED|12|$policy_nonce|7|$request_nonce|200" "$model_failure_reason" | awk -F '|' '{ print $1 }')" "failure model stays restrictive: $model_failure_reason"
+done
+model_state=$(claude_watch_enforcement_model_withdraw "$model_state" 12 "$policy_nonce" authenticated-host foreign-or-unknown)
+assert_equals "ERROR|12|$policy_nonce|7|$request_nonce|200" "$model_state" 'ambiguous cleanup cannot claim withdrawal'
+model_state=$(claude_watch_enforcement_model_withdraw "$model_state" 12 "$policy_nonce" authenticated-host exact-owned-none)
+assert_equals "WITHDRAWN|12|$policy_nonce|7|$request_nonce|200" "$model_state" 'exact owned cleanup is the only withdrawal success'
+partial_model=$(claude_watch_enforcement_model_prepare "$(claude_watch_enforcement_model_new)" cw-enforcement-v1 authenticated-host "$prepared_policy" "$request_nonce" 100 200)
+partial_model=$(claude_watch_enforcement_model_install "$partial_model" 12 "$policy_nonce" authenticated-host "$request_nonce" 120 partial)
+assert_equals "PARTIAL|12|$policy_nonce|7|$request_nonce|200" "$partial_model" 'partial install never reaches enforced state'
+assert_equals 'cw-enforcement-v1|WITHDRAWN|12|0123456789ab|CLEANUP_OK' "$(claude_watch_enforcement_model_redacted_receipt "$model_state" CLEANUP_OK)" 'receipt redacts the policy nonce'
+
 route_fixture=$'Destination Gateway Flags Netif\ndefault 10.0.0.1 UGSc utun3\n0/1 10.0.0.1 UGSc utun3\n128/1 10.0.0.1 UGSc utun3'
 route_records=$(printf '%s\n' "$route_fixture" | claude_watch_parse_route_interfaces)
 assert_equals 'default' "$(claude_watch_route_coverage_for_interface "$route_records" ipv4 utun3)" 'IPv4 default route is correlated to tunnel'
