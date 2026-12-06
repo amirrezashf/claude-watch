@@ -35,6 +35,13 @@ test, performance baseline, 24-hour soak, Intel validation, or independent
 external security review. The macOS release verdict remains **NOT READY**; see
 [Phase 19](PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md).
 
+Phase 20 completed only a distribution preflight. Phases 17–19 remain
+blocked, and there is no approved candidate version/channel, signing identity,
+production entitlement, artifact, notarization result, isolated-account
+installation/update/recovery/removal evidence, or provenance attestation. It
+does not authorize packaging or publication; see
+[Phase 20](PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md).
+
 ## Before a release
 
 1. Obtain explicit approval for the exact SemVer and distribution channel.
@@ -100,6 +107,8 @@ Phase 15 فقط planning آمادگی را تکمیل کرده است: candidate
 Phase 17 traffic matrix را اجرا نکرده است: adapter امضاشده/entitled، lab ایزولهٔ مجاز، fixture و endpointهای متعلق به پروژه، policy receipt و evidence مستقل capture فیزیکی/tunnel و receiver وجود ندارند. هیچ configuration محافظت‌شده یا claim ترافیک اضافه نشده است. [Phase 17](PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md) را ببینید.
 
 Phase 19 فقط بررسی‌های deterministic امن را در macOS 27.2.1/arm64 تکرار و یک omission از suiteهای قابل‌حمل CI را رفع کرده است. monitor، VPN، traffic test، baseline عملکرد، soak بیست‌وچهارساعته، اعتبارسنجی Intel یا independent external security review اجرا نشده است؛ verdict انتشار macOS همچنان **NOT READY** است. [Phase 19](PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md) را ببینید.
+
+Phase 20 فقط preflight توزیع را ثبت کرده است. فازهای ۱۷ تا ۱۹ همچنان مسدود هستند و approval نسخه/channel، identity امضا، entitlement production، artifact، نتیجهٔ notarization، evidence نصب/update/recovery/removal در حساب ایزوله یا provenance attestation وجود ندارد. این مرحله packaging یا publication را مجاز نمی‌کند؛ [Phase 20](PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md) را ببینید.
 
 ### فرایند انتشار
 

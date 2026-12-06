@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — Phase 20 (macOS distribution evidence blocked)
+
+- Added an auditable distribution preflight that records the inspected source,
+  release/version/channel state, macOS toolchain, signing/notarization absence,
+  native-artifact inventory, prerequisite matrix, and explicit `NOT READY`
+  verdict. No artifact, signing, notarization, installer, release, update, or
+  removal action was performed.
+- Defined the post-approval reproducible artifact/provenance procedure and the
+  isolated-account clean-install, offline, update, rollback/recovery, and
+  removal/non-interference matrix. Source-checkout fixtures are explicitly not
+  counted as artifact validation.
+- Extended documentation regression checks and active release/testing guidance
+  so missing Phase 20 distribution evidence cannot be represented as release
+  readiness.
+
 ## Unreleased — Phase 19 (macOS release evidence blocked)
 
 - Added the exact macOS Apple-silicon safe-check baseline, a compatibility and

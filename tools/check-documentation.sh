@@ -8,7 +8,7 @@ set -eu
 ROOT_DIR=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ROOT_DIR"
 
-required_files='README.md CHANGELOG.md AGENTS.md CONTRIBUTING.md SECURITY.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/TESTING.md docs/CONFIGURATION.md docs/INSTALLATION.md docs/USER_GUIDE.md docs/TROUBLESHOOTING.md docs/COMPATIBILITY.md docs/ROADMAP.md docs/RELEASE.md docs/UPSTREAM_SYNC.md docs/PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md docs/PHASE_16_MACOS_ENFORCEMENT_REFERENCE_MODEL.md docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md docs/PHASE_18_ACTIVE_OBSERVABILITY_AND_FULL_LIFECYCLE_VALIDATION.md docs/PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md'
+required_files='README.md CHANGELOG.md AGENTS.md CONTRIBUTING.md SECURITY.md docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/TESTING.md docs/CONFIGURATION.md docs/INSTALLATION.md docs/USER_GUIDE.md docs/TROUBLESHOOTING.md docs/COMPATIBILITY.md docs/ROADMAP.md docs/RELEASE.md docs/UPSTREAM_SYNC.md docs/PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md docs/PHASE_16_MACOS_ENFORCEMENT_REFERENCE_MODEL.md docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md docs/PHASE_18_ACTIVE_OBSERVABILITY_AND_FULL_LIFECYCLE_VALIDATION.md docs/PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md docs/PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md'
 for required_file in $required_files; do
     [ -s "$required_file" ] || {
         printf 'Missing or empty required documentation: %s\n' "$required_file" >&2
@@ -67,6 +67,17 @@ phase19_file='docs/PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY
 for phase19_token in '**BLOCKED.**' 'No 24-hour soak was run.' 'Independent external security review: NOT RUN.' 'Intel macOS: NOT TESTED'; do
     grep -Fq "$phase19_token" "$phase19_file" || {
         printf 'Missing Phase 19 release-evidence safeguard in %s: %s\n' "$phase19_file" "$phase19_token" >&2
+        exit 1
+    }
+done
+
+# Phase 20 cannot convert source-checkout fixtures or packaging-tool presence
+# into distribution evidence. Keep its no-artifact and prerequisite boundary
+# explicit until an approved final candidate supplies real evidence.
+phase20_file='docs/PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md'
+for phase20_token in '**BLOCKED.**' 'No artifact was created, signed, notarized, stapled, uploaded, or published.' 'No source checkout fixture is counted as artifact validation.' 'All Phase 20 artifact-dependent acceptance criteria are **UNMET**'; do
+    grep -Fq "$phase20_token" "$phase20_file" || {
+        printf 'Missing Phase 20 distribution safeguard in %s: %s\n' "$phase20_file" "$phase20_token" >&2
         exit 1
     }
 done

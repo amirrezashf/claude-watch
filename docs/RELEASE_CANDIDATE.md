@@ -26,6 +26,12 @@ Windows evidence; see the
 The overall Phase 12 result is **PARTIAL**. The release verdict is **NOT READY**
 for every stated platform.
 
+Phase 20's distribution preflight confirms that this remains a source-checkout
+candidate only: Phases 17–19 are blocked, no exact distribution channel or
+candidate approval exists, and no signing identity, production entitlement,
+artifact, notarization result, isolated-account test, or provenance evidence
+exists. See [Phase 20](PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md).
+
 ## Reproducible source-artifact procedure
 
 After a reviewed commit and explicit release authorization, use a clean clone

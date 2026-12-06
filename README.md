@@ -217,6 +217,7 @@ and separately gated. CI does not replace macOS or Windows validation. See [Test
 | Release gates and source-artifact rehearsal | [Release](docs/RELEASE.md), [Release candidate](docs/RELEASE_CANDIDATE.md) |
 | macOS traffic-enforcement evidence boundary | [Phase 17](docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md) |
 | macOS compatibility, reliability, performance, and security evidence | [Phase 19](docs/PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md) |
+| macOS distribution, installation, update, recovery, and removal preflight | [Phase 20](docs/PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md) |
 | Contribution, roadmap, and upstream decision | [Contributing](CONTRIBUTING.md), [Roadmap](docs/ROADMAP.md), [Upstream synchronization](docs/UPSTREAM_SYNC.md) |
 
 ## Releases, roadmap, license, and attribution
@@ -224,6 +225,8 @@ and separately gated. CI does not replace macOS or Windows validation. See [Test
 `0.1.0-rc.1` is a proposal only. Stable publication is blocked by missing
 enforcement, controlled traffic evidence, a soak, performance baseline,
 installation/recovery evidence, Intel macOS validation, and authorized Windows
+validation. Phase 20 also confirms there is no approved distribution channel,
+signing identity, artifact, notarization, or isolated-account artifact
 validation. Do not create a tag or GitHub Release without explicit approval.
 See [Release](docs/RELEASE.md), [release-candidate record](docs/RELEASE_CANDIDATE.md),
 and [Roadmap](docs/ROADMAP.md).
@@ -340,7 +343,7 @@ bash ./claude-watch.sh --self-test
 bash ./tools/check-documentation.sh
 ```
 
-workflow سازگاری، syntax قابل‌حمل Bash، fixtureهای core/launcher، enforcement-readiness، Phase 09 lab-readiness، self-test و documentation check را در Linux اجرا می‌کند. fixture مربوط به lifecycle observer فقط macOS است و جداگانه gate شده است. CI جایگزین اعتبارسنجی macOS یا Windows نیست. `0.1.0-rc.1` فقط proposal است؛ انتشار پایدار به‌دلیل نبود enforcement، controlled traffic evidence، soak، performance baseline، شواهد installation/recovery، اعتبارسنجی macOS Intel و اعتبارسنجی مجاز Windows مسدود است. بدون تأیید صریح tag یا GitHub Release نسازید.
+workflow سازگاری، syntax قابل‌حمل Bash، fixtureهای core/launcher، enforcement-readiness، Phase 09 lab-readiness، self-test و documentation check را در Linux اجرا می‌کند. fixture مربوط به lifecycle observer فقط macOS است و جداگانه gate شده است. CI جایگزین اعتبارسنجی macOS یا Windows نیست. `0.1.0-rc.1` فقط proposal است؛ انتشار پایدار به‌دلیل نبود enforcement، controlled traffic evidence، soak، performance baseline، شواهد installation/recovery، اعتبارسنجی macOS Intel، اعتبارسنجی مجاز Windows و نبود approval کانال توزیع، identity امضا، artifact/notarization و validation artifact در حساب ایزوله مسدود است. بدون تأیید صریح tag یا GitHub Release نسازید.
 
 ### نقشهٔ مستندات
 
@@ -356,6 +359,7 @@ workflow سازگاری، syntax قابل‌حمل Bash، fixtureهای core/lau
 | گیت‌های انتشار | [Release](docs/RELEASE.md)، [Release candidate](docs/RELEASE_CANDIDATE.md) |
 | مرز شواهد اعمال ترافیک macOS | [Phase 17](docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md) |
 | شواهد سازگاری، پایداری، عملکرد و امنیت macOS | [Phase 19](docs/PHASE_19_MACOS_COMPATIBILITY_RELIABILITY_PERFORMANCE_SECURITY_QA.md) |
+| preflight توزیع، نصب، update، recovery و حذف macOS | [Phase 20](docs/PHASE_20_MACOS_DISTRIBUTION_INSTALLATION_UPDATE_RECOVERY_REMOVAL.md) |
 | مشارکت، roadmap و upstream | [Contributing](CONTRIBUTING.md)، [Roadmap](docs/ROADMAP.md)، [Upstream synchronization](docs/UPSTREAM_SYNC.md) |
 
 Claude Watch تحت [MIT License](LICENSE) منتشر می‌شود. این فورک attribution پروژه و contributorهای اصلی را حفظ می‌کند.
