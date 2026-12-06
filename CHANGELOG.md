@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — Phase 17 (controlled macOS traffic evidence blocked)
+
+- Recorded the mandatory traffic-enforcement matrix as `BLOCKED` with no
+  inferred pass rows: no signed/entitled adapter, authorized isolated lab,
+  owned fixture/endpoints, policy receipt, capture, receiver evidence, or
+  cleanup receipt exists.
+- Ran only read-only repository, host, enforcement-readiness, and lab-readiness
+  checks. No traffic was transmitted, captured, resolved, received, or
+  attributed; no policy, VPN, firewall, extension, consent, or configuration
+  changed.
+- Added a documentation regression safeguard for the no-supported-configuration
+  boundary. The runtime remains `UNAVAILABLE`; no traffic-protection or
+  leak-prevention claim is supported.
+
 ## Unreleased — Phase 15 (macOS readiness planning; implementation blocked)
 
 - Added an auditable macOS authorization gate matrix, conditional

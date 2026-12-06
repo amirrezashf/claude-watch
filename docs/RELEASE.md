@@ -23,6 +23,12 @@ are unproven. The runtime therefore remains `UNAVAILABLE`; Phase 15 neither
 removes a release gate nor authorizes a protection claim. See
 [Phase 15](PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md).
 
+Phase 17 did not execute a traffic matrix. The required signed/entitled
+adapter, authorized isolated lab, owned fixture/endpoints, policy receipt, and
+independent physical/tunnel capture plus receiver evidence are absent. It adds
+no supported protected configuration and no traffic claim; see
+[Phase 17](PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md).
+
 ## Before a release
 
 1. Obtain explicit approval for the exact SemVer and distribution channel.
@@ -84,6 +90,8 @@ is a destructive operator action, not an automatic recovery path.
 انتشار پایدار تا زمان وجود adapter enforcement متعلق به محصول، traffic proof ایزوله و مجاز، soak بیست‌وچهارساعته روی پلتفرم اصلی، baseline عملکرد monitor، evidence نصب/update/recovery/removal، پوشش macOS Intel و Windows PowerShell 5.1/WFP مجاز مسدود است.
 
 Phase 15 فقط planning آمادگی را تکمیل کرده است: candidate مشروط content filter و طرح lab برگشت‌پذیر ثبت شده‌اند، اما product approval، ownership entitlement/certificate/profile، Xcode کامل، consent deployment reviewشده، target native، package امضاشده/notarized و evidence ترافیک وجود ندارند. binding هر flow به tunnel انتخاب‌شده و رفتار flow موجود اثبات نشده‌اند؛ در نتیجه runtime همچنان `UNAVAILABLE` است و Phase 15 هیچ release gate یا claim حفاظت را مجاز نمی‌کند. [Phase 15](PHASE_15_MACOS_ENFORCEMENT_AUTHORIZATION.md) را ببینید.
+
+Phase 17 traffic matrix را اجرا نکرده است: adapter امضاشده/entitled، lab ایزولهٔ مجاز، fixture و endpointهای متعلق به پروژه، policy receipt و evidence مستقل capture فیزیکی/tunnel و receiver وجود ندارند. هیچ configuration محافظت‌شده یا claim ترافیک اضافه نشده است. [Phase 17](PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md) را ببینید.
 
 ### فرایند انتشار
 

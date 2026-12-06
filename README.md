@@ -214,6 +214,7 @@ Windows validation. See [Testing](docs/TESTING.md),
 | Tested platforms and evidence limits | [Compatibility](docs/COMPATIBILITY.md), [Testing](docs/TESTING.md) |
 | Operational diagnosis | [Troubleshooting](docs/TROUBLESHOOTING.md) |
 | Release gates and source-artifact rehearsal | [Release](docs/RELEASE.md), [Release candidate](docs/RELEASE_CANDIDATE.md) |
+| macOS traffic-enforcement evidence boundary | [Phase 17](docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md) |
 | Contribution, roadmap, and upstream decision | [Contributing](CONTRIBUTING.md), [Roadmap](docs/ROADMAP.md), [Upstream synchronization](docs/UPSTREAM_SYNC.md) |
 
 ## Releases, roadmap, license, and attribution
@@ -351,6 +352,7 @@ workflow سازگاری، syntax قابل‌حمل Bash، fixtureهای core/lau
 | سازگاری و شواهد تست | [Compatibility](docs/COMPATIBILITY.md)، [Testing](docs/TESTING.md) |
 | تشخیص عملیاتی | [Troubleshooting](docs/TROUBLESHOOTING.md) |
 | گیت‌های انتشار | [Release](docs/RELEASE.md)، [Release candidate](docs/RELEASE_CANDIDATE.md) |
+| مرز شواهد اعمال ترافیک macOS | [Phase 17](docs/PHASE_17_CONTROLLED_MACOS_TRAFFIC_ENFORCEMENT.md) |
 | مشارکت، roadmap و upstream | [Contributing](CONTRIBUTING.md)، [Roadmap](docs/ROADMAP.md)، [Upstream synchronization](docs/UPSTREAM_SYNC.md) |
 
 Claude Watch تحت [MIT License](LICENSE) منتشر می‌شود. این فورک attribution پروژه و contributorهای اصلی را حفظ می‌کند.
